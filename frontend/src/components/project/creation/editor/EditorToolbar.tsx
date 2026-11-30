@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/react';
 import { Tooltip, TooltipTrigger, TooltipContent } from '../../../ui';
 import { cssVar } from '../../../../lib/cssVar';
 import { Icon, type IconName } from './icons';
+import { isolateSelectedText } from './isolateSelection';
 
 // Swatches of the report editor. The picked value is written into the report, so they are fixed document tokens
 // (--color-doc-ink-*, --color-doc-mark-* in index.css), not theme colours.
@@ -24,6 +25,8 @@ function currentBlock(editor: Editor): BlockType {
 }
 
 function setBlock(editor: Editor, block: BlockType) {
+    // Style just the selected text, not the whole paragraph it sits in
+    if (block !== currentBlock(editor) && !editor.isActive('blockquote') && !editor.isActive('codeBlock')) isolateSelectedText(editor);
     const chain = editor.chain().focus();
     // Leave quote / code first so switching between block kinds doesn't nest them
     if (editor.isActive('blockquote') && block !== 'quote') chain.lift('blockquote');
@@ -202,8 +205,8 @@ export function EditorToolbar({ editor, onLink, onPickImage, outlineOpen, onTogg
                 <IconBtn icon="alignRight" label="Align right" shortcut="⌘⇧R" active={editor?.isActive({ textAlign: 'right' })} onClick={() => editor?.chain().focus().setTextAlign('right').run()} />
                 <IconBtn icon="alignJustify" label="Justify" shortcut="⌘⇧J" active={editor?.isActive({ textAlign: 'justify' })} onClick={() => editor?.chain().focus().setTextAlign('justify').run()} />
                 <div className="creation__toolbar-divider" />
-                <IconBtn icon="bulletList" label="Bulleted list" shortcut="⌘⇧8" active={editor?.isActive('bulletList')} onClick={() => editor?.chain().focus().toggleBulletList().run()} />
-                <IconBtn icon="orderedList" label="Numbered list" shortcut="⌘⇧7" active={editor?.isActive('orderedList')} onClick={() => editor?.chain().focus().toggleOrderedList().run()} />
+                <IconBtn icon="bulletList" label="Bulleted list" shortcut="⌘⇧8" active={editor?.isActive('bulletList')} onClick={() => { if (!editor) return; if (!editor.isActive('bulletList')) isolateSelectedText(editor); editor.chain().focus().toggleBulletList().run(); }} />
+                <IconBtn icon="orderedList" label="Numbered list" shortcut="⌘⇧7" active={editor?.isActive('orderedList')} onClick={() => { if (!editor) return; if (!editor.isActive('orderedList')) isolateSelectedText(editor); editor.chain().focus().toggleOrderedList().run(); }} />
                 {inList && (
                     <>
                         <IconBtn icon="outdent" label="Decrease indent" shortcut="⇧Tab" disabled={!editor?.can().liftListItem('listItem')} onClick={() => editor?.chain().focus().liftListItem('listItem').run()} />
