@@ -140,3 +140,6 @@ frontend/.env.*
 !frontend/src/assets/**
 !frontend/public/**
 !frontend/src/lib/
+
+# Demo recording tooling and its generated narration (contains demo login defaults). Recordings live in /data/demo.
+/scripts/demo/
