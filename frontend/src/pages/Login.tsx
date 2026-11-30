@@ -23,7 +23,7 @@ const FEATURES = [
     { span: 1, tag: 'Compare · Scenarios', t: 'Side by side, or bull to bear', d: 'Compare companies, or run bull, bear and base cases on the same evidence.' },
     { span: 2, tag: 'Documents', t: 'Your files, read properly', d: 'Upload PDFs, scans, spreadsheets, Word or PowerPoint, or import from S3, SharePoint, Google Drive, Azure Blob, OneDrive, SFTP and Confluence. Read locally first, with finance arithmetic checked and doubtful pages held for review.' },
     { span: 1, tag: 'Analysis Dashboard', t: 'Every holding at a glance', d: 'Each holding’s stance and pillar scores, what changed since the last run, alerts on new filings, downgrades and insider moves, and a stance timeline per company.' },
-    { span: 2, tag: 'Creation · Repository', t: 'From findings to a published report', d: 'Collect what matters, draft the report, publish it to a searchable repository and export it to PDF.' },
+    { span: 2, tag: 'Creation · Repository', t: 'From findings to a published report', d: 'Drag clipped answers, charts and summaries into a rich editor, and let AI tighten, expand or bullet any passage while you approve each change. Drafts save as you type with versions to roll back to; publish to a searchable repository, export to PDF or email it with the PDF attached.' },
     { span: 2, tag: 'Analyst notes', t: 'Notes that join the evidence', d: 'Typed or handwritten notes are transcribed, reviewed and searched alongside the filings.' },
 ];
 
@@ -54,7 +54,7 @@ const STEPS = [
     { t: 'Build a portfolio', d: 'Group the companies you follow. Each portfolio is its own workspace for research, analysis and reports.' },
     { t: 'Research', d: 'Question filings and documents in Secondary Research, or query the numbers directly in Quantitative Research.' },
     { t: 'Run A[i]LPHA', d: 'Run the five-dimension analysis on one company, compare several, or batch-run a whole portfolio and keep working while it finishes.' },
-    { t: 'Create the report', d: 'Collect the findings you want, draft the report, publish it to the searchable repository and export it to PDF.' },
+    { t: 'Create the report', d: 'Drag in the findings you clipped, write with AI help, then publish to the repository, export to PDF or email it to your team.' },
 ];
 
 const EyeIcon: React.FC<{ off?: boolean }> = ({ off }) => (
