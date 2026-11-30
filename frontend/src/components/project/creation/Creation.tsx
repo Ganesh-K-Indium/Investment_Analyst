@@ -1,126 +1,26 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import { useAuth } from '../../../context/useAuth';
 import { useClipboardStore } from '../../../store/clipboardStore';
 import { useReportEditorStore } from '../../../store/reportEditorStore';
-import { chatApi, type SummaryItem, type ChatSessionResponse } from '../../../services/chatApi';
-import { reportApi, type ReportResponse, type DraftItem } from '../../../services/reportApi';
-import ReactMarkdown from 'react-markdown';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
-import { useEditor, EditorContent } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import { TextStyle } from '@tiptap/extension-text-style';
-import Color from '@tiptap/extension-color';
-import Highlight from '@tiptap/extension-highlight';
-import Underline from '@tiptap/extension-underline';
-import TextAlign from '@tiptap/extension-text-align';
-import { Table } from '@tiptap/extension-table';
-import TableRow from '@tiptap/extension-table-row';
-import TableCell from '@tiptap/extension-table-cell';
-import TableHeader from '@tiptap/extension-table-header';
-import Link from '@tiptap/extension-link';
-import Placeholder from '@tiptap/extension-placeholder';
-import { ResizableImage } from './ResizableImage';
-import { FontSize } from './FontSize';
-import { ResizableSidebar, EmptyState, Tooltip, TooltipTrigger, TooltipContent } from '../../ui';
+import { reportApi, type ReportResponse, type DraftItem, type AssistAction } from '../../../services/reportApi';
+import { ResizableSidebar, Modal } from '../../ui';
 import { useResizableSidebar } from '../../../hooks/useResizableSidebar';
+import { EmailReportDialog } from '../../reports/EmailReportDialog';
+import { buildExtensions } from './editor/extensions';
+import { EditorToolbar } from './editor/EditorToolbar';
+import { SelectionMenu } from './editor/SelectionMenu';
+import { AI_ACTIONS } from './editor/aiActions';
+import { InsertMenu } from './editor/InsertMenu';
+import { Outline } from './editor/Outline';
+import { AiResultCard, type AiSuggestion } from './editor/AiResultCard';
+import { Icon } from './editor/icons';
+import { clipToHtml, compactHtml, countWords, markdownToHtml, sanitizeHtml, selectionHtml, selectionText, surroundingText } from './editor/html';
+import { ClipPanel } from './ClipPanel';
+import { SummariesPanel } from './SummariesPanel';
+import { DraftsPanel } from './DraftsPanel';
+import { VersionHistory } from './VersionHistory';
 import './Creation.css';
-import { cssVar } from '../../../lib/cssVar';
-
-const SANITIZE_CONFIG = {
-    ADD_TAGS: ['iframe'] as string[],
-    ADD_ATTR: ['target'] as string[],
-};
-
-function sanitizeHtml(html: string): string {
-    return DOMPurify.sanitize(html, SANITIZE_CONFIG);
-}
-
-// Swatches of the report editor. The picked value is written into the report, so they are fixed document tokens
-// (--color-doc-ink-*, --color-doc-mark-* in index.css), not theme colours.
-const docColors = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => cssVar(`${prefix}${i + 1}`));
-const FONT_SIZES = ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px', '40px'];
-
-interface ColorPopoverProps {
-    label: string;
-    colors: string[];
-    onPick: (color: string) => void;
-    onClear?: () => void;
-    icon: React.ReactNode;
-}
-
-function ColorPopover({ label, colors, onPick, onClear, icon }: ColorPopoverProps) {
-    const [open, setOpen] = useState(false);
-    const wrapRef = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        if (!open) return;
-        const onDocClick = (e: MouseEvent) => {
-            if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-        };
-        document.addEventListener('mousedown', onDocClick);
-        return () => document.removeEventListener('mousedown', onDocClick);
-    }, [open]);
-
-    return (
-        <div className="creation__color-popover-wrap" ref={wrapRef}>
-            <ToolbarButton label={label} onClick={() => setOpen(o => !o)}>{icon}</ToolbarButton>
-            {open && (
-                <div className="creation__color-popover">
-                    {onClear && (
-                        <button type="button" className="creation__color-clear" onClick={() => { onClear(); setOpen(false); }}>
-                            Clear
-                        </button>
-                    )}
-                    <div className="creation__color-swatches">
-                        {colors.map(c => (
-                            <button
-                                key={c}
-                                type="button"
-                                className="creation__color-swatch"
-                                style={{ backgroundColor: c }}
-                                onClick={() => { onPick(c); setOpen(false); }}
-                                aria-label={c}
-                            />
-                        ))}
-                    </div>
-                    <input
-                        type="color"
-                        className="creation__color-custom"
-                        onChange={e => { onPick(e.target.value); setOpen(false); }}
-                    />
-                </div>
-            )}
-        </div>
-    );
-}
-
-interface ToolbarButtonProps {
-    label: string;
-    onClick: () => void;
-    children: React.ReactNode;
-    wide?: boolean;
-    disabled?: boolean;
-}
-
-function ToolbarButton({ label, onClick, children, wide, disabled }: ToolbarButtonProps) {
-    return (
-        <Tooltip>
-            <TooltipTrigger asChild>
-                <button
-                    type="button"
-                    className={`creation__toolbar-btn${wide ? ' creation__toolbar-btn--wide' : ''}`}
-                    onClick={onClick}
-                    disabled={disabled}
-                    aria-label={label}
-                >
-                    {children}
-                </button>
-            </TooltipTrigger>
-            <TooltipContent>{label}</TooltipContent>
-        </Tooltip>
-    );
-}
 
 interface Company {
     id: string;
@@ -135,670 +35,511 @@ interface CreationProps {
     companies?: Company[];
 }
 
-type TabType = 'secondary' | 'quant';
+type Panel = 'clips' | 'summaries' | 'drafts';
+
+const AUTOSAVE_MS = 1500;
+
+interface AiRequest {
+    action: AssistAction;
+    instruction?: string;
+    label: string;
+    html: string;
+    context: string;
+    from: number;
+    to: number;
+    mode: AiSuggestion['mode'];
+    seq: number;
+}
+
+/** Position just after the top-level block containing `pos` — where "insert below" content goes. */
+function afterBlock(editor: Editor, pos: number): number {
+    const $pos = editor.state.doc.resolve(Math.min(pos, editor.state.doc.content.size));
+    return $pos.depth >= 1 ? $pos.after(1) : pos;
+}
 
 const Creation: React.FC<CreationProps> = ({ projectId, projectName, companies = [] }) => {
-    const [activeTab, setActiveTab] = useState<TabType>('secondary');
-    const reportEditorRef = useRef<HTMLDivElement>(null);
-    const { userId: USER_ID } = useAuth();
+    const { userId } = useAuth();
+    const portfolioId = projectId ? parseInt(projectId, 10) : undefined;
 
-    // ── Zustand stores ───────────────────────────────────────────────────────
-    // Clipboard store — items synced with backend, reactive across all tabs
-    const clipItems        = useClipboardStore(s => s.items);
-    const clipIsLoading    = useClipboardStore(s => s.isLoading);
-    const clipInit         = useClipboardStore(s => s.init);
-    const clipRemoveItem   = useClipboardStore(s => s.removeItem);
-    const clipClearAll     = useClipboardStore(s => s.clearAll);
+    // ── Stores ───────────────────────────────────────────────────────────────
+    const clipItems = useClipboardStore(s => s.items);
+    const clipIsLoading = useClipboardStore(s => s.isLoading);
+    const clipInit = useClipboardStore(s => s.init);
+    const clipAdd = useClipboardStore(s => s.addItem);
+    const clipRemove = useClipboardStore(s => s.removeItem);
+    const clipUpdate = useClipboardStore(s => s.updateItem);
+    const clipReorder = useClipboardStore(s => s.reorder);
+    const clipClearAll = useClipboardStore(s => s.clearAll);
 
-
-    // Report editor store — persists across tab switches
-    const editingReportId    = useReportEditorStore(s => s.editingReportId);
-    const editingReportLabel = useReportEditorStore(s => s.editingReportLabel);
-    const storedEditorHtml   = useReportEditorStore(s => s.editorHtml);
+    const editingReportId = useReportEditorStore(s => s.editingReportId);
+    const storedEditorHtml = useReportEditorStore(s => s.editorHtml);
     const setStoredEditorHtml = useReportEditorStore(s => s.setEditorHtml);
-    const savedReportId      = useReportEditorStore(s => s.savedReportId);
-    const setSavedReportId   = useReportEditorStore(s => s.setSavedReportId);
-    const draftReports       = useReportEditorStore(s => s.draftReports);
+    const title = useReportEditorStore(s => s.title);
+    const setTitle = useReportEditorStore(s => s.setTitle);
+    const saveState = useReportEditorStore(s => s.saveState);
+    const lastSavedAt = useReportEditorStore(s => s.lastSavedAt);
+    const setSaveState = useReportEditorStore(s => s.setSaveState);
+    const draftReports = useReportEditorStore(s => s.draftReports);
     const isDraftReportsLoading = useReportEditorStore(s => s.isDraftReportsLoading);
-    const fetchDraftReports  = useReportEditorStore(s => s.fetchDraftReports);
-    const storeStartEditing  = useReportEditorStore(s => s.startEditing);
-    const storeStopEditing   = useReportEditorStore(s => s.stopEditing);
+    const fetchDraftReports = useReportEditorStore(s => s.fetchDraftReports);
+    const storeStartEditing = useReportEditorStore(s => s.startEditing);
+    const storeStopEditing = useReportEditorStore(s => s.stopEditing);
+    const upsertDraftInList = useReportEditorStore(s => s.upsertDraftInList);
     const removeDraftFromList = useReportEditorStore(s => s.removeDraftFromList);
+    const pendingOpen = useReportEditorStore(s => s.pendingOpen);
+    const clearPendingOpen = useReportEditorStore(s => s.clearPendingOpen);
 
-    // Alias draftItems for the clipboard panel (kept for code that references it)
-    const draftItems = clipItems;
-    const isDraftLoading = clipIsLoading;
-
-    // Bumped on every editor transaction/selection change so toolbar disabled/active
-    // state stays in sync (see onTransaction/onSelectionUpdate below).
-    const [, forceToolbarRerender] = useState(0);
-
-    // Rich-text editor — content restored from the store on mount so it survives tab switches
-    const editor = useEditor({
-        extensions: [
-            StarterKit,
-            TextStyle,
-            FontSize,
-            Color,
-            Highlight.configure({ multicolor: true }),
-            Underline,
-            TextAlign.configure({ types: ['heading', 'paragraph'] }),
-            Table.configure({ resizable: true }),
-            TableRow,
-            TableHeader,
-            TableCell,
-            Link.configure({ openOnClick: false, autolink: true }),
-            ResizableImage,
-            Placeholder.configure({ placeholder: 'Start drafting the final executive report here...' }),
-        ],
-        content: storedEditorHtml || '',
-        onUpdate: ({ editor: e }) => {
-            setStoredEditorHtml(e.getHTML());
-        },
-        // Re-render on every transaction so toolbar disabled/active state (undo/redo,
-        // "inside a table") stays in sync even when a change doesn't touch content
-        // (e.g. moving the cursor, which onUpdate alone wouldn't catch).
-        onTransaction: () => forceToolbarRerender(n => n + 1),
-        onSelectionUpdate: () => forceToolbarRerender(n => n + 1),
-    }, []);
-
-    // ── Company selection (simplified — no modal needed) ─────────────────────
-    // If portfolio has multiple companies, analyst picks one inline
+    // ── Local UI state ───────────────────────────────────────────────────────
+    const [panel, setPanel] = useState<Panel>('clips');
+    const [summaryCount, setSummaryCount] = useState(0);
     const [selectedCompanyIdx, setSelectedCompanyIdx] = useState(0);
     const selectedCompany = companies[selectedCompanyIdx] ?? null;
-    const [isSaving, setIsSaving] = useState(false);
-    const [isDownloading, setIsDownloading] = useState(false);
+    const [reportStatus, setReportStatus] = useState<'draft' | 'published'>('draft');
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    const [focusMode, setFocusMode] = useState(false);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const [emailOpen, setEmailOpen] = useState(false);
+    const [linkOpen, setLinkOpen] = useState(false);
+    const [linkUrl, setLinkUrl] = useState('');
+    const [busy, setBusy] = useState<null | 'version' | 'pdf' | 'email' | 'publish'>(null);
+    const [ai, setAi] = useState<AiSuggestion | null>(null);
+    const [toast, setToast] = useState<string | null>(null);
+    const [stats, setStats] = useState({ words: 0, chars: 0 });
 
-    // ── Draft reports helpers ─────────────────────────────────────────────────
-    const loadDraftIntoEditor = (report: ReportResponse) => {
-        storeStartEditing(report);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const toastTimer = useRef<number | undefined>(undefined);
+    const saveTimer = useRef<number | undefined>(undefined);
+    const inFlight = useRef<Promise<ReportResponse | null> | null>(null);
+    const dirtyRef = useRef(false);
+    const hadFocus = useRef(false);
+    const usedSessionIds = useRef<Set<string>>(new Set());
+    const aiReq = useRef<AiRequest | null>(null);
+    const aiSeq = useRef(0);
+    const sidebarBeforeFocus = useRef(false);
 
-        if (editor) {
-            let html = report.content_html
-                ? report.content_html
-                : report.content_markdown
-                    ? marked.parse(report.content_markdown) as string
-                    : '';
-            // Legacy reports (Markdown-only, no content_html) had images stripped
-            // from the body on save — append them back from image_urls.
-            if (!report.content_html) {
-                for (const url of report.image_urls) {
-                    html += `<img src="${url}" />`;
-                }
-            }
-            html = sanitizeHtml(html)
-                // Whitespace/newlines between tags (marked output, pretty-printed HTML)
-                // would otherwise be kept as blank lines by the pre-wrap editor.
-                .replace(/>\s+</g, '><')
-                .trim();
-            editor.commands.setContent(html, { parseOptions: { preserveWhitespace: false } });
-            setStoredEditorHtml(html);
-        }
+    const showToast = useCallback((message: string) => {
+        setToast(message);
+        window.clearTimeout(toastTimer.current);
+        toastTimer.current = window.setTimeout(() => setToast(null), 3200);
+    }, []);
+    const toastRef = useRef(showToast);
+    toastRef.current = showToast;
 
-        setViewMode('clipboard');
-        showToast(`Draft for ${report.company_name} loaded — continue editing`);
-    };
-
-    const startNewReport = () => {
-        storeStopEditing();
-        editor?.commands.clearContent();
-        showToast('Editor cleared — starting new report');
-    };
-
-    // View mode: clipboard | summaries | drafts
-    type ViewMode = 'clipboard' | 'summaries' | 'drafts';
-    const [viewMode, setViewMode] = useState<ViewMode>('clipboard');
-
-    // Inner sidebar collapse + resize state
     const {
         collapsed: sidebarCollapsed,
         setCollapsed: setSidebarCollapsed,
         width: sidebarWidth,
         resizeHandleRef,
         handleResizeMouseDown,
-    } = useResizableSidebar({ defaultWidth: 265, min: 200, max: 420 });
+    } = useResizableSidebar({ defaultWidth: 300, min: 240, max: 460 });
 
-    // Summaries state
-    const [summaries, setSummaries] = useState<{ rag: SummaryItem[]; quant: SummaryItem[] }>({ rag: [], quant: [] });
-    const [isLoadingSummaries, setIsLoadingSummaries] = useState(false);
-    const [expandedSummaryId, setExpandedSummaryId] = useState<string | null>(null);
+    // Bumped on every transaction so toolbar active/disabled state follows the cursor.
+    const [, forceRerender] = useState(0);
 
-    // Generate dialog state
-    const [showGenerateDialog, setShowGenerateDialog] = useState(false);
-    const [groupedSessions, setGroupedSessions] = useState<{ rag: ChatSessionResponse[]; compare: ChatSessionResponse[]; quant: ChatSessionResponse[] }>({ rag: [], compare: [], quant: [] });
-    const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
-    const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['rag', 'compare', 'quant']));
-    const [isLoadingChats, setIsLoadingChats] = useState(false);
-    const [isGenerating, setIsGenerating] = useState(false);
+    // ── Editor ───────────────────────────────────────────────────────────────
+    const scheduleSaveRef = useRef<() => void>(() => {});
 
-    const fetchSummaries = useCallback(async () => {
-        setIsLoadingSummaries(true);
-        try {
-            const data = await chatApi.getUserSummaries(USER_ID);
-            setSummaries(data);
-        } catch (err) {
-            console.error('Failed to fetch summaries:', err);
-        } finally {
-            setIsLoadingSummaries(false);
-        }
-    }, [USER_ID]);
+    const editor = useEditor({
+        extensions: buildExtensions({
+            upload: async (file) => {
+                toastRef.current('Uploading image…');
+                const url = await reportApi.uploadImage(file, file.name);
+                toastRef.current('Image added');
+                return url;
+            },
+            onError: (m) => toastRef.current(m),
+        }),
+        content: storedEditorHtml || '',
+        onCreate: ({ editor: e }) => setStats({ words: countWords(e.getText()), chars: e.getText().length }),
+        onUpdate: ({ editor: e }) => {
+            setStoredEditorHtml(e.getHTML());
+            setStats({ words: countWords(e.getText()), chars: e.getText().length });
+            scheduleSaveRef.current();
+        },
+        onFocus: () => { hadFocus.current = true; },
+        onTransaction: ({ transaction }) => {
+            // Keep the range an AI suggestion applies to in step with edits made while it was being written.
+            const req = aiReq.current;
+            if (req && transaction.docChanged) {
+                req.from = transaction.mapping.map(req.from, -1);
+                req.to = transaction.mapping.map(req.to, 1);
+            }
+            forceRerender(n => n + 1);
+        },
+    }, []);
 
-    // ── On mount: prefetch all sidebar counts so badges show immediately ─────
-    useEffect(() => {
-        if (!USER_ID) return;
-        clipInit(USER_ID, projectId ? parseInt(projectId) : undefined);
-        fetchSummaries();
-        fetchDraftReports(USER_ID, projectId);
-    }, [USER_ID, projectId, clipInit, fetchSummaries, fetchDraftReports]);
+    // ── Saving ───────────────────────────────────────────────────────────────
+    /** Save the editor to the server. `snapshot` (explicit save) also adds a version to history. */
+    const persist = useCallback(async (snapshot: boolean): Promise<ReportResponse | null> => {
+        if (!editor || !userId) return null;
+        // One save at a time: a second request waits for the first, then saves whatever is current.
+        if (inFlight.current) await inFlight.current.catch(() => null);
 
-    const handleViewModeChange = (mode: ViewMode) => {
-        setViewMode(mode);
-        if (mode === 'summaries') fetchSummaries();
-        if (mode === 'drafts') fetchDraftReports(USER_ID, projectId);
-    };
-
-    const clearAllSummaries = useCallback(async () => {
-        if (!window.confirm('Clear all summaries?')) return;
-        try {
-            await chatApi.clearAllUserSummaries(USER_ID);
-            setSummaries({ rag: [], quant: [] });
-        } catch (err) {
-            console.error('Failed to clear summaries:', err);
-        }
-    }, [USER_ID]);
-
-    const openGenerateDialog = useCallback(async () => {
-        setShowGenerateDialog(true);
-        setIsLoadingChats(true);
-        setSelectedSessionIds(new Set());
-        try {
-            const sessions = await chatApi.getUserSessions(USER_ID, undefined, parseInt(projectId));
-            const grouped = { rag: [] as ChatSessionResponse[], compare: [] as ChatSessionResponse[], quant: [] as ChatSessionResponse[] };
-            for (const s of sessions) {
-                if (s.agent_type === 'quant') {
-                    grouped.quant.push(s);
-                } else if (s.session_metadata?.type === 'compare') {
-                    grouped.compare.push(s);
+        const run = async (): Promise<ReportResponse | null> => {
+            const st = useReportEditorStore.getState();
+            const html = editor.isEmpty ? '' : editor.getHTML();
+            if (!st.editingReportId && !html && !st.title.trim()) {
+                dirtyRef.current = false;
+                setSaveState('idle');
+                return null;
+            }
+            dirtyRef.current = false;
+            setSaveState('saving');
+            const company = selectedCompany ?? { name: projectName, ticker: '' };
+            const imageUrls = Array.from(html.matchAll(/<img[^>]+src="([^"]+)"/g)).map(m => m[1]);
+            const payload = {
+                title: st.title.trim(),
+                company_name: company.name,
+                ticker: company.ticker || undefined,
+                content_html: html,
+                image_urls: [...new Set(imageUrls)],
+                source_session_ids: [...usedSessionIds.current],
+            };
+            try {
+                let report: ReportResponse;
+                if (st.editingReportId) {
+                    report = await reportApi.updateReport(st.editingReportId, userId, payload, { autosave: !snapshot });
                 } else {
-                    grouped.rag.push(s);
+                    report = await reportApi.createReport({ user_id: userId, portfolio_id: portfolioId, ...payload });
+                    // Attach without touching the title/content the analyst may have typed meanwhile.
+                    useReportEditorStore.setState({
+                        editingReportId: report.id,
+                        savedReportId: report.id,
+                        editingReportLabel: report.title || report.company_name,
+                    });
                 }
-            }
-            setGroupedSessions(grouped);
-        } catch (err) {
-            console.error('Failed to fetch chat sessions:', err);
-        } finally {
-            setIsLoadingChats(false);
-        }
-    }, [projectId, USER_ID]);
-
-    const toggleSessionSelection = (sessionId: string) => {
-        setSelectedSessionIds(prev => {
-            const next = new Set(prev);
-            if (next.has(sessionId)) next.delete(sessionId);
-            else next.add(sessionId);
-            return next;
-        });
-    };
-
-    const toggleSection = (section: string) => {
-        setExpandedSections(prev => {
-            const next = new Set(prev);
-            if (next.has(section)) next.delete(section);
-            else next.add(section);
-            return next;
-        });
-    };
-
-    const handleProceedGenerate = async () => {
-        if (selectedSessionIds.size === 0) return;
-        setIsGenerating(true);
-        try {
-            const result = await chatApi.generateConsolidatedSummary(Array.from(selectedSessionIds));
-            if (result.consolidated_summary) {
-                showToast('✓ Summary generated successfully');
-            }
-            setShowGenerateDialog(false);
-            // Also refresh summaries list
-            fetchSummaries();
-        } catch (err) {
-            console.error('Failed to generate consolidated summary:', err);
-            showToast('✗ Failed to generate summary');
-        } finally {
-            setIsGenerating(false);
-        }
-    };
-
-    // Core save logic — returns the report ID on success, null on failure
-    const performSave = async (): Promise<number | null> => {
-        const company = selectedCompany ?? { name: projectName, ticker: '', id: '' };
-        const editorHtml = editor?.getHTML()?.trim() || '';
-
-        let contentMarkdown = '';
-        if (editorHtml) {
-            const TurndownService = (await import('turndown')).default;
-            const td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' });
-            td.addRule('stripImages', { filter: 'img', replacement: () => '' });
-            td.keep(['table', 'thead', 'tbody', 'tr', 'th', 'td']);
-            contentMarkdown = td.turndown(editorHtml);
-        }
-
-        const editorImgUrls = Array.from(editorHtml.matchAll(/<img[^>]+src="([^"]+)"/g)).map((m: RegExpMatchArray) => m[1]);
-        const draftImgUrls = draftItems.filter(i => i.item_type === 'image' && i.image_url).map(i => i.image_url as string);
-        const imageUrls = [...new Set([...editorImgUrls, ...draftImgUrls])];
-        const sessionIds = [...new Set(draftItems.filter(i => i.session_id).map(i => i.session_id as string))];
-
-        let savedId: number;
-        if (editingReportId) {
-            const report = await reportApi.updateReport(editingReportId, USER_ID, {
-                company_name: company.name,
-                ticker: company.ticker || undefined,
-                content_markdown: contentMarkdown,
-                content_html: editorHtml,
-                image_urls: imageUrls,
-                source_session_ids: sessionIds,
-            });
-            savedId = report.id;
-            storeStopEditing();
-            removeDraftFromList(savedId);
-        } else {
-            const report = await reportApi.createReport({
-                user_id: USER_ID,
-                company_name: company.name,
-                ticker: company.ticker || undefined,
-                content_markdown: contentMarkdown,
-                content_html: editorHtml,
-                image_urls: imageUrls,
-                source_session_ids: sessionIds,
-                portfolio_id: projectId ? parseInt(projectId) : undefined,
-            });
-            savedId = report.id;
-        }
-
-        editor?.commands.clearContent();
-        setStoredEditorHtml('');
-        setSavedReportId(savedId);
-        return savedId;
-    };
-
-    const triggerPdfDownload = async (reportId: number) => {
-        await reportApi.downloadPdf(reportId);
-    };
-
-    const handleSaveReport = async () => {
-        const wasEditing = !!editingReportId;
-        setIsSaving(true);
-        try {
-            await performSave();
-            showToast(wasEditing ? '✓ Draft updated' : '✓ Report saved');
-        } catch (err: unknown) {
-            showToast(`✗ ${err instanceof Error ? err.message : 'Failed to save report'}`);
-        } finally {
-            setIsSaving(false);
-        }
-    };
-
-    const handleDownloadPDF = async () => {
-        const editorHtml = editor?.getHTML()?.trim() || '';
-        const hasContent = !!editorHtml;
-
-        // If the editor is empty but we already have a saved report, just download it
-        if (!hasContent && savedReportId) {
-            showToast('✓ Downloading PDF');
-            triggerPdfDownload(savedReportId);
-            return;
-        }
-
-        if (!hasContent && !savedReportId) {
-            showToast('Write some content before downloading');
-            return;
-        }
-
-        const wasEditing = !!editingReportId;
-        setIsDownloading(true);
-        try {
-            const reportId = await performSave();
-            if (reportId) {
-                showToast(wasEditing ? '✓ Draft updated' : '✓ Report saved');
-                triggerPdfDownload(reportId);
-            }
-        } catch (err: unknown) {
-            showToast(`✗ ${err instanceof Error ? err.message : 'Failed to save report'}`);
-        } finally {
-            setIsDownloading(false);
-        }
-    };
-
-    const copyToClipboard = async (text: string) => {
-        try {
-            const htmlContent = marked.parse(text) as string;
-            const clipboardItem = new ClipboardItem({
-                'text/plain': new Blob([text], { type: 'text/plain' }),
-                'text/html': new Blob([htmlContent], { type: 'text/html' }),
-            });
-            await navigator.clipboard.write([clipboardItem]);
-        } catch {
-            // Fallback to plain text copy
-            try {
-                await navigator.clipboard.writeText(text);
-            } catch (fallbackErr) {
-                console.error('Failed to copy text:', fallbackErr);
-            }
-        }
-    };
-
-    // Toast notification state
-    const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-    const showToast = (message: string) => {
-        setToastMessage(message);
-        setTimeout(() => setToastMessage(null), 3000);
-    };
-
-    // Helper to convert typical image links to correct markdown image syntax
-    const processMarkdownContent = (text: string) => {
-        if (!text) return text;
-        const imageUrlRegex = /\.(jpeg|jpg|gif|png|webp|svg)(\?.*)?(\s+.*)?$/i;
-        return text.replace(/(^|[^!])\[([^\]]+)\]\(([^)]+)\)/g, (match, prefix, alt, url) => {
-            if (imageUrlRegex.test(url) || url.includes('cloudinary.com') || url.includes('/charts/') || url.includes('generated_charts')) {
-                return `${prefix}![${alt}](${url})`;
-            }
-            return match;
-        });
-    };
-
-    const insertLink = () => {
-        const url = window.prompt('Link URL');
-        if (url) editor?.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
-    };
-
-    const insertTable = () => {
-        editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
-    };
-
-    const insertToReport = (text: string, html?: string, imageUrl?: string) => {
-        let contentToInsert = '';
-
-        if (imageUrl) {
-            contentToInsert += `<img src="${imageUrl}" alt="Report Image" />`;
-        }
-
-        if (html) {
-            contentToInsert += html;
-        } else if (text && text !== 'Comparison Chart') {
-            const processedText = processMarkdownContent(text);
-            contentToInsert += marked.parse(processedText) as string;
-        }
-
-        if (editor && contentToInsert) {
-            // Block elements already carry paragraph spacing; a <br/><br/> separator
-            // only injected stray blank lines (saved into the report and its PDF).
-            editor.chain().focus('end').insertContent(sanitizeHtml(contentToInsert)).run();
-            showToast('✓ Item added to report successfully');
-        }
-    };
-
-
-    const clipPreviewHtml = (item: DraftItem): string => {
-        if (item.html) return sanitizeHtml(item.html);
-        if (item.content) return sanitizeHtml(marked.parse(processMarkdownContent(item.content)) as string);
-        return '';
-    };
-
-    const renderClipboardItems = () => {
-        if (isDraftLoading) {
-            return <div className="creation__empty-state"><div className="spinner" /><p className="creation__empty-title">Loading clipboard…</p></div>;
-        }
-        const filteredClips = draftItems.filter(item =>
-            activeTab === 'secondary'
-                ? item.source === 'rag' || item.source === 'summary'
-                : item.source === 'quant'
-        );
-        if (filteredClips.length === 0) {
-            return (
-                <EmptyState
-                    size="sm"
-                    icon={
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                            <path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                        </svg>
-                    }
-                    title="No clips saved"
-                    description="Highlight text or clip charts in the research tabs."
-                />
-            );
-        }
-        return (
-            <div className="creation__clips">
-                {filteredClips.map(item => (
-                    <div key={item.id} className={`creation__clip-card ${item.source === 'quant' ? 'creation__clip-card--quant' : ''}`}>
-                        <div className="creation__clip-header">
-                            <span className="creation__clip-label">{item.label || item.item_type.toUpperCase()}</span>
-                        </div>
-                        {item.image_url && (
-                            <div className="creation__clip-image">
-                                <img src={item.image_url} alt={item.label || 'Chart'} />
-                            </div>
-                        )}
-                        {(item.html || item.content) && (
-                            <div
-                                className="creation__clip-content creation__clip-content--html"
-                                dangerouslySetInnerHTML={{ __html: clipPreviewHtml(item) }}
-                            />
-                        )}
-                        <div className="creation__clip-actions">
-                            <button
-                                className="creation__clip-action creation__clip-action--add"
-                                onClick={() => insertToReport(item.content || '', item.html || undefined, item.image_url || undefined)}
-                            >
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <circle cx="12" cy="12" r="10" /><path d="M12 8v8m-4-4h8" />
-                                </svg>
-                                Add to Report
-                            </button>
-                            <button
-                                className="creation__clip-action creation__clip-action--delete"
-                                onClick={() => clipRemoveItem(item.id)}
-                                title="Remove"
-                            >
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <polyline points="3 6 5 6 21 6" />
-                                    <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                ))}
-            </div>
-        );
-    };
-
-    const renderDraftReports = () => {
-        if (isDraftReportsLoading) {
-            return (
-                <div className="creation__empty-state">
-                    <div className="spinner" />
-                    <p className="creation__empty-title">Loading drafts…</p>
-                </div>
-            );
-        }
-        if (draftReports.length === 0) {
-            return (
-                <EmptyState
-                    size="sm"
-                    icon={
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                            <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
-                            <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
-                        </svg>
-                    }
-                    title="No saved drafts"
-                    description="Save a report from the editor to see it here."
-                />
-            );
-        }
-        return (
-            <div className="creation__clips">
-                {draftReports.map(report => (
-                    <div key={report.id} className={`creation__draft-card ${editingReportId === report.id ? 'creation__draft-card--active' : ''}`}>
-                        <div className="creation__draft-header">
-                            <div className="creation__draft-avatar">
-                                {(report.company_name?.[0] ?? 'R').toUpperCase()}
-                            </div>
-                            <div className="creation__draft-meta">
-                                <span className="creation__draft-company">{report.company_name}</span>
-                                {report.ticker && <span className="creation__draft-ticker">{report.ticker}</span>}
-                            </div>
-                            <span className={`creation__draft-status ${editingReportId === report.id ? 'creation__draft-status--editing' : ''}`}>
-                                {editingReportId === report.id ? 'Editing' : 'Draft'}
-                            </span>
-                        </div>
-                        <div className="creation__draft-date">
-                            Updated {new Date(report.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                        </div>
-                        <button
-                            className="creation__draft-load-btn"
-                            onClick={() => loadDraftIntoEditor(report)}
-                            disabled={editingReportId === report.id}
-                        >
-                            {editingReportId === report.id ? (
-                                'Currently Editing'
-                            ) : (
-                                <>
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                    Continue Editing
-                                </>
-                            )}
-                        </button>
-                    </div>
-                ))}
-            </div>
-        );
-    };
-
-    const renderSummaryItems = () => {
-        if (isLoadingSummaries) {
-            return (
-                <div className="creation__empty-state">
-                    <div className="spinner" />
-                    <p className="creation__empty-title">Loading summaries...</p>
-                </div>
-            );
-        }
-
-        const currentSummaries = activeTab === 'secondary' ? summaries.rag : summaries.quant;
-
-        if (currentSummaries.length === 0) {
-            return (
-                <EmptyState
-                    size="sm"
-                    icon={
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                            <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
-                            <polyline points="14 2 14 8 20 8" />
-                            <line x1="16" y1="13" x2="8" y2="13" />
-                            <line x1="16" y1="17" x2="8" y2="17" />
-                        </svg>
-                    }
-                    title="No summaries yet"
-                    description='Use "Summarize" in research tabs to generate summaries.'
-                />
-            );
-        }
-
-        const deleteSummary = async (sessionId: string) => {
-            try {
-                await chatApi.deleteSessionSummary(sessionId);
-                setSummaries(prev => ({
-                    rag: prev.rag.filter(s => s.session_id !== sessionId),
-                    quant: prev.quant.filter(s => s.session_id !== sessionId),
-                }));
-            } catch (err) {
-                console.error('Failed to delete summary:', err);
+                setReportStatus(report.status);
+                upsertDraftInList(report);
+                setSaveState(dirtyRef.current ? 'dirty' : 'saved', report.updated_at);
+                return report;
+            } catch (e) {
+                dirtyRef.current = true;
+                setSaveState('error');
+                if (snapshot) showToast(e instanceof Error ? e.message : 'Save failed');
+                return null;
             }
         };
 
-        return (
-            <>
-                <div className="creation__clips">
-                    {currentSummaries.map((item) => (
-                        <div key={item.session_id} className="creation__summary-card">
-                            <div
-                                className="creation__summary-header"
-                                onClick={() => setExpandedSummaryId(
-                                    expandedSummaryId === item.session_id ? null : item.session_id
-                                )}
-                            >
-                                <div className="creation__summary-title-row">
-                                    <span className="creation__summary-label">📌</span>
-                                    <span className="creation__summary-title">{item.title || 'Untitled Session'}</span>
-                                </div>
-                                <div className="creation__summary-meta">
-                                    <span>{item.message_count} msgs</span>
-                                    {item.summary_updated_at && (
-                                        <span>
-                                            {new Date(item.summary_updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                                        </span>
-                                    )}
-                                    <button
-                                        className="creation__summary-delete-btn"
-                                        onClick={(e) => { e.stopPropagation(); deleteSummary(item.session_id); }}
-                                        title="Delete summary"
-                                    >
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-                                        </svg>
-                                    </button>
-                                </div>
-                            </div>
-                            {expandedSummaryId === item.session_id && (
-                                <div className="creation__summary-content">
-                                    <ReactMarkdown
-                                        components={{
-                                            img: ({node, ...props}) => (
-                                                <div className="report-image-container">
-                                                    <img {...props} className="report-image" />
-                                                </div>
-                                            )
-                                        }}
-                                    >
-                                        {processMarkdownContent(item.summary)}
-                                    </ReactMarkdown>
-                                    <div className="creation__summary-actions">
-                                        <button
-                                            className="creation__clip-action"
-                                            onClick={() => copyToClipboard(item.summary)}
-                                            title="Copy summary"
-                                        >
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                                                <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
-                                            </svg>
-                                            Copy
-                                        </button>
-                                        <button
-                                            className="creation__clip-action"
-                                            onClick={() => insertToReport(item.summary)}
-                                            title="Add to report"
-                                        >
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                                <circle cx="12" cy="12" r="10" />
-                                                <path d="M12 8v8m-4-4h8" />
-                                            </svg>
-                                            Add to Report
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    ))}
-                </div>
-            </>
-        );
+        const p = run();
+        inFlight.current = p;
+        try {
+            return await p;
+        } finally {
+            if (inFlight.current === p) inFlight.current = null;
+        }
+    }, [editor, userId, selectedCompany, projectName, portfolioId, setSaveState, upsertDraftInList, showToast]);
+
+    const scheduleSave = useCallback(() => {
+        dirtyRef.current = true;
+        setSaveState('dirty');
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = window.setTimeout(() => { void persist(false); }, AUTOSAVE_MS);
+    }, [persist, setSaveState]);
+    scheduleSaveRef.current = scheduleSave;
+
+    /** Save now if anything is pending; resolves to the current report (or null if there's nothing to save). */
+    const flush = useCallback(async (snapshot = false): Promise<ReportResponse | null> => {
+        window.clearTimeout(saveTimer.current);
+        if (snapshot || dirtyRef.current) return persist(snapshot);
+        if (inFlight.current) await inFlight.current.catch(() => null);
+        const id = useReportEditorStore.getState().editingReportId;
+        return id ? ({ id } as ReportResponse) : null;
+    }, [persist]);
+
+    // Warn before closing the tab with unsaved work; save on unmount.
+    useEffect(() => {
+        const onBeforeUnload = (e: BeforeUnloadEvent) => {
+            if (dirtyRef.current) { e.preventDefault(); e.returnValue = ''; }
+        };
+        window.addEventListener('beforeunload', onBeforeUnload);
+        return () => {
+            window.removeEventListener('beforeunload', onBeforeUnload);
+            if (dirtyRef.current) void persist(false);
+        };
+    }, [persist]);
+
+    // ── Loading data ─────────────────────────────────────────────────────────
+    useEffect(() => {
+        if (!userId) return;
+        void clipInit(userId, portfolioId);
+        void fetchDraftReports(userId, projectId);
+    }, [userId, projectId, portfolioId, clipInit, fetchDraftReports]);
+
+    const loadReport = useCallback(async (report: ReportResponse, opts: { skipFlush?: boolean } = {}) => {
+        if (!editor) return;
+        if (!opts.skipFlush) await flush();
+        storeStartEditing(report);
+        setReportStatus(report.status);
+        usedSessionIds.current = new Set(report.source_session_ids || []);
+        const idx = companies.findIndex(c => c.name === report.company_name || (report.ticker && c.ticker === report.ticker));
+        if (idx >= 0) setSelectedCompanyIdx(idx);
+
+        let html = report.content_html
+            ? report.content_html
+            : report.content_markdown ? markdownToHtml(report.content_markdown) : '';
+        // Legacy Markdown-only reports had images stripped from the body on save — put them back.
+        if (!report.content_html) for (const url of report.image_urls) html += `<img src="${url}" />`;
+        html = compactHtml(html);
+        editor.commands.setContent(html, { emitUpdate: false, parseOptions: { preserveWhitespace: false } });
+        setStoredEditorHtml(html);
+        setStats({ words: countWords(editor.getText()), chars: editor.getText().length });
+        dirtyRef.current = false;
+        setAi(null);
+        aiReq.current = null;
+        setPanel('clips');
+        showToast(`Opened “${report.title || report.company_name}”`);
+    }, [editor, flush, storeStartEditing, companies, setStoredEditorHtml, showToast]);
+
+    // A report handed over from My Reports
+    useEffect(() => {
+        if (!pendingOpen || !editor) return;
+        if (pendingOpen.portfolio_id != null && String(pendingOpen.portfolio_id) !== projectId) return;
+        const r = pendingOpen;
+        clearPendingOpen();
+        void loadReport(r);
+    }, [pendingOpen, editor, projectId, clearPendingOpen, loadReport]);
+
+    const startNewReport = async () => {
+        await flush();
+        storeStopEditing();
+        usedSessionIds.current = new Set();
+        setReportStatus('draft');
+        editor?.commands.clearContent(false);
+        setStats({ words: 0, chars: 0 });
+        dirtyRef.current = false;
+        setAi(null);
+        editor?.commands.focus();
     };
 
+    // ── Inserting content ────────────────────────────────────────────────────
+    const insertHtml = useCallback((html: string, where: 'cursor' | 'end' = 'cursor') => {
+        if (!editor || !html) return;
+        const atEnd = where === 'end' || !hadFocus.current;
+        (atEnd ? editor.chain().focus('end') : editor.chain().focus()).insertContent(sanitizeHtml(html)).run();
+    }, [editor]);
+
+    const insertClips = (items: DraftItem[], where: 'cursor' | 'end') => {
+        const html = items.map(clipToHtml).join('');
+        insertHtml(html, where);
+        for (const i of items) if (i.session_id) usedSessionIds.current.add(i.session_id);
+        showToast(items.length > 1 ? `${items.length} clips added` : 'Clip added');
+    };
+
+    const addNote = async (text: string) => {
+        if (!userId) return;
+        try {
+            await clipAdd({
+                user_id: userId, portfolio_id: portfolioId, item_type: 'text', content: text,
+                html: markdownToHtml(text), source: 'note', label: text.split('\n')[0].slice(0, 48),
+            });
+        } catch {
+            showToast('Couldn’t save the note — try again');
+            throw new Error('note failed');
+        }
+    };
+
+    const saveSelectionAsClip = async () => {
+        if (!editor || !userId) return;
+        const text = selectionText(editor).trim();
+        if (!text) { showToast('Select some text to save as a clip'); return; }
+        try {
+            await clipAdd({
+                user_id: userId, portfolio_id: portfolioId, item_type: 'text', content: text,
+                html: selectionHtml(editor), source: 'note', label: text.slice(0, 48),
+            });
+            showToast('Saved to clips');
+        } catch {
+            showToast('Couldn’t save the clip — try again');
+        }
+    };
+
+    const pickImage = () => fileInputRef.current?.click();
+    const onImagePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file || !editor) return;
+        try {
+            showToast('Uploading image…');
+            const src = await reportApi.uploadImage(file, file.name);
+            editor.chain().focus().setImage({ src, alt: file.name }).run();
+            showToast('Image added');
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Image upload failed');
+        }
+    };
+
+    // ── Links ────────────────────────────────────────────────────────────────
+    const openLink = () => {
+        setLinkUrl(editor?.getAttributes('link').href ?? '');
+        setLinkOpen(true);
+    };
+    const applyLink = (e: React.FormEvent) => {
+        e.preventDefault();
+        const url = linkUrl.trim();
+        const chain = editor?.chain().focus().extendMarkRange('link');
+        if (!url) chain?.unsetLink().run();
+        else chain?.setLink({ href: /^(https?:|mailto:)/i.test(url) ? url : `https://${url}` }).run();
+        setLinkOpen(false);
+    };
+
+    // ── Writing assist ───────────────────────────────────────────────────────
+    const requestAi = useCallback(async (req: AiRequest) => {
+        aiReq.current = req;
+        setAi({ label: req.label, status: 'loading', mode: req.mode });
+        try {
+            const { html } = await reportApi.assist({
+                action: req.action, html: req.html, instruction: req.instruction, context: req.context,
+                title: useReportEditorStore.getState().title || undefined,
+                company: selectedCompany?.name || projectName, portfolio_id: portfolioId,
+            });
+            if (aiReq.current?.seq !== req.seq) return; // superseded or cancelled
+            setAi({ label: req.label, status: 'ready', mode: req.mode, html });
+        } catch (e) {
+            if (aiReq.current?.seq !== req.seq) return;
+            setAi({ label: req.label, status: 'error', mode: req.mode, error: e instanceof Error ? e.message : 'The assistant didn’t respond. Try again.' });
+        }
+    }, [selectedCompany, projectName, portfolioId]);
+
+    const runAssist = (action: AssistAction, instruction?: string) => {
+        if (!editor) return;
+        const { from, to } = editor.state.selection;
+        const isContinue = action === 'continue';
+        const label = action === 'custom' ? `“${instruction}”` : isContinue ? 'Continue writing' : (AI_ACTIONS.find(a => a.action === action)?.label ?? 'Suggestion');
+        const before = editor.state.doc.textBetween(Math.max(0, from - 3000), from, '\n').trim();
+        void requestAi({
+            action, instruction, label,
+            html: isContinue ? (before ? `<p>${before.replace(/[<&]/g, c => (c === '<' ? '&lt;' : '&amp;')).replace(/\n+/g, '</p><p>')}</p>` : '') : selectionHtml(editor),
+            context: isContinue ? '' : surroundingText(editor),
+            from, to, mode: isContinue ? 'insert' : 'replace', seq: ++aiSeq.current,
+        });
+    };
+
+    const acceptAi = (below = false) => {
+        const req = aiReq.current;
+        if (!editor || !req || !ai?.html) return;
+        if (req.mode === 'replace' && !below) {
+            editor.chain().focus().insertContentAt({ from: req.from, to: req.to }, ai.html).run();
+        } else {
+            editor.chain().focus().insertContentAt(afterBlock(editor, req.to), ai.html).run();
+        }
+        aiReq.current = null;
+        setAi(null);
+    };
+
+    const discardAi = () => { aiReq.current = null; setAi(null); };
+    const retryAi = () => { const r = aiReq.current; if (r) void requestAi({ ...r, seq: ++aiSeq.current }); };
+
+    // ── Report actions ───────────────────────────────────────────────────────
+    const saveVersion = async () => {
+        setBusy('version');
+        const r = await flush(true);
+        setBusy(null);
+        if (r) showToast('Version saved');
+        else if (!editingReportId) showToast('Write something first');
+    };
+
+    const downloadPdf = async () => {
+        setBusy('pdf');
+        try {
+            const r = await flush();
+            if (!r) { showToast('Write something first'); return; }
+            const name = (useReportEditorStore.getState().title || selectedCompany?.name || 'report').replace(/[^\w.-]+/g, '_');
+            await reportApi.downloadPdf(r.id, `${name}.pdf`);
+        } catch (e) {
+            showToast(e instanceof Error ? e.message : 'PDF download failed');
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const openEmail = async () => {
+        setBusy('email');
+        const r = await flush();
+        setBusy(null);
+        if (!r) { showToast('Write something first'); return; }
+        setEmailOpen(true);
+    };
+
+    const togglePublish = async () => {
+        if (!userId) return;
+        setBusy('publish');
+        try {
+            const r = await flush();
+            if (!r) { showToast('Write something first'); return; }
+            const next = reportStatus === 'published'
+                ? await reportApi.unpublishReport(r.id, userId)
+                : await reportApi.publishReport(r.id, userId);
+            setReportStatus(next.status);
+            upsertDraftInList(next);
+            showToast(next.status === 'published' ? 'Published to the repository' : 'Moved back to drafts');
+        } catch (e) {
+            showToast(e instanceof Error ? e.message : 'That didn’t work — try again');
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const duplicateDraft = async (r: ReportResponse) => {
+        try {
+            const copy = await reportApi.duplicateReport(r.id);
+            upsertDraftInList(copy);
+            showToast('Draft duplicated');
+        } catch {
+            showToast('Couldn’t duplicate — try again');
+        }
+    };
+
+    const deleteDraft = async (r: ReportResponse) => {
+        if (!userId) return;
+        try {
+            await reportApi.deleteReport(r.id, userId);
+            removeDraftFromList(r.id);
+            if (useReportEditorStore.getState().editingReportId === r.id) {
+                dirtyRef.current = false;
+                window.clearTimeout(saveTimer.current);
+                storeStopEditing();
+                editor?.commands.clearContent(false);
+            }
+            showToast('Draft deleted');
+        } catch {
+            showToast('Couldn’t delete — try again');
+        }
+    };
+
+    const toggleFocus = () => {
+        setFocusMode(f => {
+            if (!f) { sidebarBeforeFocus.current = sidebarCollapsed; setSidebarCollapsed(true); }
+            else setSidebarCollapsed(sidebarBeforeFocus.current);
+            return !f;
+        });
+    };
+
+    const onKeyDown = (e: React.KeyboardEvent) => {
+        const mod = e.metaKey || e.ctrlKey;
+        if (!mod) return;
+        const k = e.key.toLowerCase();
+        if (k === 's' && !e.shiftKey) { e.preventDefault(); void saveVersion(); }
+        else if (k === 'k') { e.preventDefault(); openLink(); }
+        else if (k === 'f' && e.shiftKey) { e.preventDefault(); toggleFocus(); }
+    };
+
+    // ── Derived ──────────────────────────────────────────────────────────────
+    const saveLabel = useMemo(() => {
+        switch (saveState) {
+            case 'saving': return 'Saving…';
+            case 'dirty': return 'Unsaved changes';
+            case 'error': return 'Not saved';
+            case 'saved': return lastSavedAt
+                ? `Saved ${new Date(lastSavedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+                : 'Saved';
+            default: return editingReportId ? 'Saved' : 'Draft saves as you type';
+        }
+    }, [saveState, lastSavedAt, editingReportId]);
+
+    const readMins = Math.max(1, Math.round(stats.words / 220));
+
     return (
-        <div className="creation">
-            {/* Left Sidebar - Clipboard Panel */}
+        <div className={`creation${focusMode ? ' creation--focus' : ''}`} onKeyDown={onKeyDown}>
             <ResizableSidebar
                 collapsed={sidebarCollapsed}
                 width={sidebarWidth}
@@ -808,428 +549,198 @@ const Creation: React.FC<CreationProps> = ({ projectId, projectName, companies =
                 onResizeMouseDown={handleResizeMouseDown}
                 className="creation__sidebar"
             >
-                {/* Primary view nav: Clips | Summaries | My Drafts */}
-                <div className="creation__viewnav">
-                    <button
-                        className={`creation__viewnav-btn ${viewMode === 'clipboard' ? 'creation__viewnav-btn--active' : ''}`}
-                        onClick={() => handleViewModeChange('clipboard')}
-                    >
-                        Clipboard
-                        {clipItems.length > 0 && (
-                            <span className={`creation__viewnav-badge ${viewMode === 'clipboard' ? 'creation__viewnav-badge--active' : ''}`}>{clipItems.length}</span>
-                        )}
-                    </button>
-                    <button
-                        className={`creation__viewnav-btn ${viewMode === 'summaries' ? 'creation__viewnav-btn--active' : ''}`}
-                        onClick={() => handleViewModeChange('summaries')}
-                    >
-                        Summaries
-                        {(summaries.rag.length + summaries.quant.length) > 0 && (
-                            <span className={`creation__viewnav-badge ${viewMode === 'summaries' ? 'creation__viewnav-badge--active' : ''}`}>{summaries.rag.length + summaries.quant.length}</span>
-                        )}
-                    </button>
-                    <button
-                        className={`creation__viewnav-btn ${viewMode === 'drafts' ? 'creation__viewnav-btn--active' : ''}`}
-                        onClick={() => handleViewModeChange('drafts')}
-                    >
-                        My Drafts
-                        {draftReports.length > 0 && (
-                            <span className={`creation__viewnav-badge ${viewMode === 'drafts' ? 'creation__viewnav-badge--active' : ''}`}>{draftReports.length}</span>
-                        )}
-                    </button>
+                <div className="side-switch" role="tablist" aria-label="Research for your report">
+                    {([
+                        ['clips', 'Clips', clipItems.length],
+                        ['summaries', 'Summaries', summaryCount],
+                        ['drafts', 'Drafts', draftReports.length],
+                    ] as const).map(([key, label, n]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            role="tab"
+                            aria-selected={panel === key}
+                            className={`side-switch__btn${panel === key ? ' side-switch__btn--active' : ''}`}
+                            onClick={() => { setPanel(key); if (key === 'drafts' && userId) void fetchDraftReports(userId, projectId); }}
+                        >
+                            {label}
+                            {n > 0 && <span className="side-switch__count">{n}</span>}
+                        </button>
+                    ))}
                 </div>
 
-                {/* Secondary / Quant sub-tabs — only for Clips and Summaries */}
-                {viewMode !== 'drafts' && (() => {
-                    const secCount = viewMode === 'summaries'
-                        ? summaries.rag.length
-                        : clipItems.filter(i => i.source === 'rag' || i.source === 'summary').length;
-                    const quantCount = viewMode === 'summaries'
-                        ? summaries.quant.length
-                        : clipItems.filter(i => i.source === 'quant').length;
-                    const hasItems = (secCount + quantCount) > 0;
-                    const handleClear = viewMode === 'summaries'
-                        ? clearAllSummaries
-                        : () => { if (window.confirm('Clear all clipboard items?')) clipClearAll(); };
-                    return (
-                        <div className="creation__subtabs">
-                            <button
-                                className={`creation__subtab ${activeTab === 'secondary' ? 'creation__subtab--active' : ''}`}
-                                onClick={() => setActiveTab('secondary')}
-                            >
-                                Secondary
-                                {secCount > 0 && (
-                                    <span className="creation__subtab-badge">{secCount}</span>
-                                )}
-                            </button>
-                            <button
-                                className={`creation__subtab ${activeTab === 'quant' ? 'creation__subtab--active' : ''}`}
-                                onClick={() => setActiveTab('quant')}
-                            >
-                                Quant
-                                {quantCount > 0 && (
-                                    <span className="creation__subtab-badge">{quantCount}</span>
-                                )}
-                            </button>
-                            {hasItems && (
-                                <button className="creation__subtabs-clear" onClick={handleClear}>
-                                    Clear all
-                                </button>
-                            )}
-                        </div>
-                    );
-                })()}
-
-                {viewMode === 'summaries' && (
-                    <div className="creation__generate-bar">
-                        <button className="creation__generate-bar-btn" onClick={openGenerateDialog}>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                            </svg>
-                            Generate Summary
-                        </button>
-                    </div>
+                {panel === 'clips' && (
+                    <ClipPanel
+                        items={clipItems}
+                        loading={clipIsLoading}
+                        onInsert={insertClips}
+                        onRemove={id => { void clipRemove(id).catch(() => showToast('Couldn’t remove the clip')); }}
+                        onRename={async (id, label) => { try { await clipUpdate(id, { label }); } catch { showToast('Couldn’t rename the clip'); } }}
+                        onReorder={ids => { void clipReorder(ids); }}
+                        onAddNote={addNote}
+                        onClearAll={() => { if (window.confirm('Remove every clip in this portfolio? Your report is not affected.')) void clipClearAll(); }}
+                    />
                 )}
-
-                {/* Sidebar Content */}
-                <div className="creation__sidebar-content">
-                    {viewMode === 'clipboard' ? (
-                        renderClipboardItems()
-                    ) : viewMode === 'drafts' ? (
-                        renderDraftReports()
-                    ) : (
-                        renderSummaryItems()
+                {/* Kept mounted so the Summaries count stays current */}
+                <div className={`side-panel-slot${panel === 'summaries' ? '' : ' side-panel-slot--hidden'}`}>
+                    {userId && (
+                        <SummariesPanel
+                            userId={userId}
+                            projectId={projectId}
+                            onInsert={md => { insertHtml(markdownToHtml(md)); showToast('Summary added'); }}
+                            showToast={showToast}
+                            onCountChange={setSummaryCount}
+                        />
                     )}
                 </div>
+                {panel === 'drafts' && (
+                    <DraftsPanel
+                        drafts={draftReports}
+                        loading={isDraftReportsLoading}
+                        editingId={editingReportId}
+                        onOpen={r => { void loadReport(r); }}
+                        onNew={() => { void startNewReport(); }}
+                        onDuplicate={duplicateDraft}
+                        onDelete={deleteDraft}
+                    />
+                )}
             </ResizableSidebar>
 
-            {/* Main Editor Panel */}
             <main className="creation__main">
-                {/* Editor Toolbar */}
-                <div className="creation__toolbar">
-                    <div className="creation__toolbar-left">
-                        <ToolbarButton
-                            label="Undo"
-                            disabled={!editor?.can().undo()}
-                            onClick={() => editor?.chain().focus().undo().run()}
-                        >
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <polyline points="1 4 1 10 7 10" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
-                            </svg>
-                        </ToolbarButton>
-                        <ToolbarButton
-                            label="Redo"
-                            disabled={!editor?.can().redo()}
-                            onClick={() => editor?.chain().focus().redo().run()}
-                        >
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10" />
-                            </svg>
-                        </ToolbarButton>
-                        <div className="creation__toolbar-divider" />
-                        <ToolbarButton label="Bold" onClick={() => editor?.chain().focus().toggleBold().run()}>
-                            <strong>B</strong>
-                        </ToolbarButton>
-                        <ToolbarButton label="Italic" onClick={() => editor?.chain().focus().toggleItalic().run()}>
-                            <em>I</em>
-                        </ToolbarButton>
-                        <ToolbarButton label="Underline" onClick={() => editor?.chain().focus().toggleUnderline().run()}>
-                            <span style={{ textDecoration: 'underline' }}>U</span>
-                        </ToolbarButton>
-                        <ToolbarButton label="Strikethrough" onClick={() => editor?.chain().focus().toggleStrike().run()}>
-                            <span style={{ textDecoration: 'line-through' }}>S</span>
-                        </ToolbarButton>
-                        <select
-                            className="creation__toolbar-select"
-                            aria-label="Font Size"
-                            value={editor?.getAttributes('textStyle').fontSize || ''}
-                            onChange={(e) => {
-                                const size = e.target.value;
-                                if (size) editor?.chain().focus().setFontSize(size).run();
-                                else editor?.chain().focus().unsetFontSize().run();
-                            }}
-                        >
-                            <option value="">Default</option>
-                            {FONT_SIZES.map(size => (
-                                <option key={size} value={size}>{parseInt(size, 10)}</option>
-                            ))}
-                        </select>
-                        <div className="creation__toolbar-divider" />
-                        <ColorPopover
-                            label="Font Color"
-                            colors={docColors('--color-doc-ink-', 8)}
-                            onPick={(c) => editor?.chain().focus().setColor(c).run()}
-                            onClear={() => editor?.chain().focus().unsetColor().run()}
-                            icon={<span style={{ fontWeight: 700 }}>A</span>}
-                        />
-                        <ColorPopover
-                            label="Highlight"
-                            colors={docColors('--color-doc-mark-', 6)}
-                            onPick={(c) => editor?.chain().focus().toggleHighlight({ color: c }).run()}
-                            onClear={() => editor?.chain().focus().unsetHighlight().run()}
-                            icon={
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path d="M9 11l6-6 4 4-6 6H9v-4z" />
-                                    <path d="M3 21l4-1 10-10-3-3L4 17l-1 4z" />
-                                </svg>
-                            }
-                        />
-                        <div className="creation__toolbar-divider" />
-                        <ToolbarButton label="Align Left" onClick={() => editor?.chain().focus().setTextAlign('left').run()}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="15" y2="12" /><line x1="3" y1="18" x2="18" y2="18" />
-                            </svg>
-                        </ToolbarButton>
-                        <ToolbarButton label="Align Center" onClick={() => editor?.chain().focus().setTextAlign('center').run()}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <line x1="3" y1="6" x2="21" y2="6" /><line x1="6" y1="12" x2="18" y2="12" /><line x1="4" y1="18" x2="20" y2="18" />
-                            </svg>
-                        </ToolbarButton>
-                        <ToolbarButton label="Align Right" onClick={() => editor?.chain().focus().setTextAlign('right').run()}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <line x1="3" y1="6" x2="21" y2="6" /><line x1="9" y1="12" x2="21" y2="12" /><line x1="6" y1="18" x2="21" y2="18" />
-                            </svg>
-                        </ToolbarButton>
-                        <div className="creation__toolbar-divider" />
-                        <ToolbarButton label="Bulleted List" onClick={() => editor?.chain().focus().toggleBulletList().run()}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <line x1="8" y1="6" x2="21" y2="6" />
-                                <line x1="8" y1="12" x2="21" y2="12" />
-                                <line x1="8" y1="18" x2="21" y2="18" />
-                                <line x1="3" y1="6" x2="3.01" y2="6" />
-                                <line x1="3" y1="12" x2="3.01" y2="12" />
-                                <line x1="3" y1="18" x2="3.01" y2="18" />
-                            </svg>
-                        </ToolbarButton>
-                        <ToolbarButton label="Numbered List" onClick={() => editor?.chain().focus().toggleOrderedList().run()}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <line x1="10" y1="6" x2="21" y2="6" />
-                                <line x1="10" y1="12" x2="21" y2="12" />
-                                <line x1="10" y1="18" x2="21" y2="18" />
-                                <path d="M4 6h1v4" />
-                                <path d="M4 10h2" />
-                                <path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" />
-                            </svg>
-                        </ToolbarButton>
-                        <div className="creation__toolbar-divider" />
-                        <ToolbarButton label="Insert Link" onClick={insertLink}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-                                <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-                            </svg>
-                        </ToolbarButton>
-                        <ToolbarButton label="Insert Table" onClick={insertTable}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                                <line x1="3" y1="9" x2="21" y2="9" />
-                                <line x1="3" y1="15" x2="21" y2="15" />
-                                <line x1="9" y1="3" x2="9" y2="21" />
-                                <line x1="15" y1="3" x2="15" y2="21" />
-                            </svg>
-                        </ToolbarButton>
-                        {editor?.isActive('table') && (
-                            <>
-                                <div className="creation__toolbar-divider" />
-                                <ToolbarButton wide label="Add Row" onClick={() => editor?.chain().focus().addRowAfter().run()}>+Row</ToolbarButton>
-                                <ToolbarButton wide label="Add Column" onClick={() => editor?.chain().focus().addColumnAfter().run()}>+Col</ToolbarButton>
-                                <ToolbarButton wide label="Delete Row" onClick={() => editor?.chain().focus().deleteRow().run()}>-Row</ToolbarButton>
-                                <ToolbarButton wide label="Delete Column" onClick={() => editor?.chain().focus().deleteColumn().run()}>-Col</ToolbarButton>
-                                <ToolbarButton wide label="Delete Table" onClick={() => editor?.chain().focus().deleteTable().run()}>✕</ToolbarButton>
-                            </>
-                        )}
-                    </div>
-                    <div className="creation__toolbar-right">
-                        {/* Inline company selector — only shown when portfolio has multiple companies */}
+                <EditorToolbar
+                    editor={editor}
+                    onLink={openLink}
+                    onPickImage={pickImage}
+                    outlineOpen={outlineOpen}
+                    onToggleOutline={() => setOutlineOpen(o => !o)}
+                    focusMode={focusMode}
+                    onToggleFocus={toggleFocus}
+                />
+
+                <div className="creation__docbar">
+                    <div className="creation__docbar-left">
                         {companies.length > 1 && (
                             <select
                                 className="creation__company-select"
                                 value={selectedCompanyIdx}
-                                onChange={e => setSelectedCompanyIdx(Number(e.target.value))}
-                                title="Select company for this report"
+                                onChange={e => { setSelectedCompanyIdx(Number(e.target.value)); scheduleSave(); }}
+                                aria-label="Company this report covers"
                             >
-                                {companies.map((c, i) => (
-                                    <option key={c.id} value={i}>{c.ticker || c.name}</option>
-                                ))}
+                                {companies.map((c, i) => <option key={c.id} value={i}>{c.ticker || c.name}</option>)}
                             </select>
                         )}
+                        <span className={`creation__status-chip creation__status-chip--${reportStatus}`}>
+                            {reportStatus === 'published' ? 'Published' : 'Draft'}
+                        </span>
+                        <span className={`creation__save-state creation__save-state--${saveState}`} aria-live="polite">
+                            {saveState === 'saving' && <span className="spinner spinner--small" />}
+                            {saveLabel}
+                            {saveState === 'error' && <button type="button" className="creation__link-btn" onClick={() => { void persist(false); }}>Retry</button>}
+                        </span>
+                    </div>
+                    <div className="creation__docbar-right">
+                        <button type="button" className="creation__ghost-btn" onClick={startNewReport} title="Start a new report">
+                            <Icon name="plus" size={14} /> New
+                        </button>
                         {editingReportId && (
-                            <button className="creation__new-btn" onClick={startNewReport} title="Start a new report">
-                                + New
+                            <button type="button" className="creation__ghost-btn" onClick={async () => { await flush(); setHistoryOpen(true); }} title="See and restore earlier versions">
+                                <Icon name="history" size={14} /> History
                             </button>
                         )}
-                        <button
-                            className="creation__export-btn"
-                            onClick={handleSaveReport}
-                            disabled={isSaving || isDownloading}
-                            title={editingReportId ? 'Update this draft' : `Save report for ${selectedCompany?.name || projectName}`}
-                        >
-                            {isSaving ? (
-                                <div className="spinner spinner--small" />
-                            ) : (
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
-                                    <polyline points="17 21 17 13 7 13 7 21" />
-                                    <polyline points="7 3 7 8 15 8" />
-                                </svg>
-                            )}
-                            {isSaving ? 'Saving…' : editingReportId ? 'Update' : 'Save Report'}
+                        <button type="button" className="creation__ghost-btn" onClick={saveVersion} disabled={busy !== null} title="Save a version you can come back to (⌘S)">
+                            <Icon name="save" size={14} /> {busy === 'version' ? 'Saving…' : 'Save version'}
                         </button>
-                        <button
-                            className="creation__download-btn"
-                            onClick={handleDownloadPDF}
-                            disabled={isSaving || isDownloading}
-                            title={editingReportId ? 'Update draft and download PDF' : 'Save report and download PDF'}
-                        >
-                            {isDownloading ? (
-                                <div className="spinner spinner--small" />
-                            ) : (
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                                    <polyline points="7 10 12 15 17 10"/>
-                                    <line x1="12" y1="15" x2="12" y2="3"/>
-                                </svg>
-                            )}
-                            {isDownloading ? 'Downloading…' : 'Download PDF'}
+                        <button type="button" className="creation__ghost-btn" onClick={downloadPdf} disabled={busy !== null} title="Download as PDF">
+                            <Icon name="download" size={14} /> {busy === 'pdf' ? 'Preparing…' : 'PDF'}
+                        </button>
+                        <button type="button" className="creation__ghost-btn" onClick={openEmail} disabled={busy !== null} title="Email this report">
+                            <Icon name="mail" size={14} /> Email
+                        </button>
+                        <button type="button" className="creation__export-btn" onClick={togglePublish} disabled={busy !== null}>
+                            <Icon name="publish" size={14} />
+                            {busy === 'publish' ? 'Working…' : reportStatus === 'published' ? 'Unpublish' : 'Publish'}
                         </button>
                     </div>
                 </div>
 
-                {/* Editing banner */}
-                {editingReportId && (
-                    <div className="creation__editing-banner">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
-                            <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
-                        </svg>
-                        Editing: <strong>{editingReportLabel}</strong>
-                        <button className="creation__editing-discard" onClick={startNewReport}>Start new instead</button>
+                <div className="creation__workspace">
+                    {outlineOpen && editor && <Outline editor={editor} />}
+                    <div className="creation__editor-container">
+                        <div className="creation__editor">
+                            <input
+                                className="creation__title-input"
+                                value={title}
+                                onChange={e => { setTitle(e.target.value); scheduleSave(); }}
+                                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); editor?.commands.focus('start'); } }}
+                                placeholder="Untitled report"
+                                aria-label="Report title"
+                                maxLength={300}
+                            />
+                            <p className="creation__editor-subtitle">
+                                {(selectedCompany?.name || projectName)}{selectedCompany?.ticker && selectedCompany.ticker !== selectedCompany.name ? ` · ${selectedCompany.ticker}` : ''} · Research report
+                            </p>
+                            {editor && (
+                                <>
+                                    <SelectionMenu editor={editor} onAssist={runAssist} onSaveAsClip={saveSelectionAsClip} onLink={openLink} aiBusy={ai?.status === 'loading'} />
+                                    <InsertMenu editor={editor} onPickImage={pickImage} onDraftWithAi={() => runAssist('continue')} aiBusy={ai?.status === 'loading'} />
+                                </>
+                            )}
+                            <EditorContent editor={editor} className="creation__editor-content creation__editor-content--html" />
+                        </div>
                     </div>
-                )}
-
-                {/* Editor Content */}
-                <div className="creation__editor-container">
-                    <div className="creation__editor" ref={reportEditorRef}>
-                        <h1 className="creation__editor-title">Executive Summary</h1>
-                        <p className="creation__editor-subtitle">RESEARCH REPORT</p>
-
-                        <EditorContent editor={editor} className="creation__editor-content creation__editor-content--html" />
-                    </div>
+                    {ai && (
+                        <AiResultCard
+                            suggestion={ai}
+                            onAccept={() => acceptAi(false)}
+                            onInsertBelow={() => acceptAi(true)}
+                            onRetry={retryAi}
+                            onDiscard={discardAi}
+                        />
+                    )}
                 </div>
+
+                <footer className="creation__statusbar">
+                    <span>{stats.words.toLocaleString()} words</span>
+                    <span>{stats.chars.toLocaleString()} characters</span>
+                    <span>~{readMins} min read</span>
+                    <span className="creation__statusbar-hint">Select text for AI and formatting · drag clips in · paste images</span>
+                </footer>
             </main>
 
-            {/* Toast Notification */}
-            {toastMessage && (
-                <div className="creation__toast">
-                    {toastMessage}
-                </div>
-            )}
+            <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onChange={onImagePicked} />
 
-            {/* Generate Consolidated Summary Dialog */}
-            {showGenerateDialog && (
-                <div className="creation__dialog-overlay" onClick={() => !isGenerating && setShowGenerateDialog(false)}>
-                    <div className="creation__dialog" onClick={e => e.stopPropagation()}>
-                        <div className="creation__dialog-header">
-                            <h3 className="creation__dialog-title">Generate Consolidated Summary</h3>
-                            <button
-                                className="creation__dialog-close"
-                                onClick={() => !isGenerating && setShowGenerateDialog(false)}
-                                disabled={isGenerating}
-                            >
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <line x1="18" y1="6" x2="6" y2="18" />
-                                    <line x1="6" y1="6" x2="18" y2="18" />
-                                </svg>
+            {toast && <div className="creation__toast" role="status">{toast}</div>}
+
+            <Modal isOpen={linkOpen} onClose={() => setLinkOpen(false)} title="Link" size="sm">
+                <form onSubmit={applyLink} className="creation__link-form">
+                    <label htmlFor="creation-link-url">Address</label>
+                    <input id="creation-link-url" autoFocus value={linkUrl} onChange={e => setLinkUrl(e.target.value)} placeholder="https://…" />
+                    <div className="creation__dialog-footer">
+                        {editor?.isActive('link') && (
+                            <button type="button" className="creation__dialog-cancel" onClick={() => { editor.chain().focus().extendMarkRange('link').unsetLink().run(); setLinkOpen(false); }}>
+                                Remove link
                             </button>
-                        </div>
-                        <div className="creation__dialog-body">
-                            {isLoadingChats ? (
-                                <div className="creation__dialog-loading">
-                                    <div className="spinner" />
-                                    <p>Loading chat sessions...</p>
-                                </div>
-                            ) : (
-                                <div className="creation__dialog-sections">
-                                    {([['rag', 'RAG', '📄'], ['compare', 'Stock Comparison', '📊'], ['quant', 'Quant', '📈']] as [string, string, string][]).map(([key, label, icon]) => {
-                                        const sessions = groupedSessions[key as keyof typeof groupedSessions];
-                                        const isExpanded = expandedSections.has(key);
-                                        const selectedCount = sessions.filter(s => selectedSessionIds.has(s.session_id)).length;
-                                        return (
-                                            <div key={key} className="creation__dialog-section">
-                                                <button
-                                                    className={`creation__dialog-section-header ${isExpanded ? 'creation__dialog-section-header--open' : ''}`}
-                                                    onClick={() => toggleSection(key)}
-                                                >
-                                                    <span className="creation__dialog-section-icon">{icon}</span>
-                                                    <span className="creation__dialog-section-label">{label}</span>
-                                                    <span className="creation__dialog-section-count">{sessions.length} chats</span>
-                                                    {selectedCount > 0 && (
-                                                        <span className="creation__dialog-section-selected">{selectedCount} selected</span>
-                                                    )}
-                                                    <svg
-                                                        width="14" height="14" viewBox="0 0 24 24"
-                                                        fill="none" stroke="currentColor" strokeWidth="2"
-                                                        className={`creation__dialog-section-chevron ${isExpanded ? 'creation__dialog-section-chevron--open' : ''}`}
-                                                    >
-                                                        <polyline points="6 9 12 15 18 9" />
-                                                    </svg>
-                                                </button>
-                                                {isExpanded && (
-                                                    <div className="creation__dialog-section-body">
-                                                        {sessions.length === 0 ? (
-                                                            <p className="creation__dialog-no-chats">No chats available</p>
-                                                        ) : (
-                                                            sessions.map(session => (
-                                                                <label key={session.session_id} className="creation__dialog-chat-item">
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={selectedSessionIds.has(session.session_id)}
-                                                                        onChange={() => toggleSessionSelection(session.session_id)}
-                                                                        className="creation__dialog-checkbox"
-                                                                    />
-                                                                    <div className="creation__dialog-chat-info">
-                                                                        <span className="creation__dialog-chat-title">{session.title || 'Untitled'}</span>
-                                                                        <span className="creation__dialog-chat-meta">
-                                                                            {session.message_count} msgs · {new Date(session.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                                                                        </span>
-                                                                    </div>
-                                                                </label>
-                                                            ))
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </div>
-                        <div className="creation__dialog-footer">
-                            <button
-                                className="creation__dialog-cancel"
-                                onClick={() => setShowGenerateDialog(false)}
-                                disabled={isGenerating}
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                className="creation__dialog-proceed"
-                                onClick={handleProceedGenerate}
-                                disabled={selectedSessionIds.size === 0 || isGenerating}
-                            >
-                                {isGenerating ? (
-                                    <>
-                                        <div className="spinner spinner--small" />
-                                        Generating...
-                                    </>
-                                ) : (
-                                    `Proceed (${selectedSessionIds.size})`
-                                )}
-                            </button>
-                        </div>
+                        )}
+                        <button type="submit" className="creation__dialog-proceed">{linkUrl.trim() ? 'Apply link' : 'Remove link'}</button>
                     </div>
-                </div>
+                </form>
+            </Modal>
+
+            {editingReportId && (
+                <VersionHistory
+                    reportId={editingReportId}
+                    isOpen={historyOpen}
+                    onClose={() => setHistoryOpen(false)}
+                    onRestored={r => { void loadReport(r, { skipFlush: true }); showToast('Version restored'); }}
+                />
             )}
 
+            <EmailReportDialog
+                isOpen={emailOpen}
+                onClose={() => setEmailOpen(false)}
+                reportId={editingReportId}
+                reportTitle={title.trim() || selectedCompany?.name || projectName}
+            />
         </div>
     );
 };

@@ -5,6 +5,9 @@ const BASE = `${API_BASE}/reports`;
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
+/** Where a clip came from. `note` = written by the analyst (e.g. a selection saved from the editor). */
+export type ClipSource = 'rag' | 'quant' | 'summary' | 'note';
+
 export interface DraftItem {
     id: number;
     user_id: string;
@@ -13,7 +16,7 @@ export interface DraftItem {
     content: string | null;
     html: string | null;
     image_url: string | null;
-    source: 'rag' | 'quant' | 'summary' | null;
+    source: ClipSource | null;
     session_id: string | null;
     label: string | null;
     sort_order: number;
@@ -27,7 +30,7 @@ export interface AddDraftItemPayload {
     content?: string;
     html?: string;
     image_url?: string;
-    source?: 'rag' | 'quant' | 'summary';
+    source?: ClipSource;
     session_id?: string;
     label?: string;
     sort_order?: number;
@@ -37,6 +40,7 @@ export interface ReportResponse {
     id: number;
     user_id: string;
     author_name: string;
+    title: string | null;
     company_name: string;
     ticker: string | null;
     content_markdown: string | null;
@@ -45,6 +49,7 @@ export interface ReportResponse {
     source_session_ids: string[];
     portfolio_id: number | null;
     status: 'draft' | 'published';
+    published_at: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -64,13 +69,52 @@ export interface CreateReportFromDraftPayload {
     clear_draft?: boolean;
 }
 
+export interface ReportVersion {
+    id: number;
+    report_id: number;
+    title: string | null;
+    word_count: number;
+    created_at: string;
+    content_html: string | null;
+}
+
+export type AssistAction =
+    | 'improve' | 'shorten' | 'expand' | 'simplify' | 'professional'
+    | 'bullets' | 'summarize' | 'fix' | 'headline' | 'continue' | 'custom';
+
+export interface EmailStatus {
+    enabled: boolean;
+    max_recipients: number;
+    allowed_domains: string[];
+}
+
+export interface EmailReportPayload {
+    to: string[];
+    cc?: string[];
+    subject?: string;
+    message?: string;
+    attach_pdf?: boolean;
+    include_body?: boolean;
+}
+
+export interface EmailLogEntry {
+    id: number;
+    recipients: string[];
+    subject: string | null;
+    status: 'sent' | 'failed';
+    error: string | null;
+    created_at: string;
+}
+
 export interface RecentReportItem {
     id: number;
+    title?: string | null;
     company_name: string;
     ticker: string | null;
     author: string;
     created_at: string;
     updated_at: string | null;
+    published_at?: string | null;
 }
 
 export interface RepositoryStats {
@@ -126,7 +170,7 @@ export const reportApi = {
     getDraftItems: (userId: string, portfolioId?: number) =>
         request<DraftItem[]>(`/draft/items/${encodeURIComponent(userId)}${qs({ portfolio_id: portfolioId })}`),
 
-    updateDraftItem: (itemId: number, userId: string, patch: { label?: string; content?: string; sort_order?: number }) =>
+    updateDraftItem: (itemId: number, userId: string, patch: { label?: string; content?: string; html?: string; sort_order?: number }) =>
         request<DraftItem>(`/draft/items/${itemId}${qs({ user_id: userId })}`, {
             method: 'PUT', body: JSON.stringify(patch),
         }),
@@ -149,6 +193,7 @@ export const reportApi = {
     // Create report directly with assembled content (used by Creation tab)
     createReport: (payload: {
         user_id: string;
+        title?: string;
         company_name: string;
         ticker?: string;
         content_markdown?: string;
@@ -160,13 +205,14 @@ export const reportApi = {
 
     // Update an existing report (used when resuming a draft)
     updateReport: (reportId: number, userId: string, patch: {
+        title?: string;
         company_name?: string;
         ticker?: string;
         content_markdown?: string;
         content_html?: string;
         image_urls?: string[];
         source_session_ids?: string[];
-    }) => request<ReportResponse>(`/${reportId}${qs({ user_id: userId })}`, {
+    }, opts: { autosave?: boolean } = {}) => request<ReportResponse>(`/${reportId}${qs({ user_id: userId, autosave: opts.autosave || undefined })}`, {
         method: 'PUT', body: JSON.stringify(patch),
     }),
 
@@ -180,8 +226,51 @@ export const reportApi = {
     getReport: (reportId: number) =>
         request<ReportResponse>(`/${reportId}`),
 
-    getUserReports: (userId: string, status?: string, portfolioId?: string | number) =>
-        request<ReportListResponse>(`/user/${encodeURIComponent(userId)}${qs({ status, portfolio_id: portfolioId })}`),
+    getUserReports: (userId: string, status?: string, portfolioId?: string | number,
+        opts: { q?: string; sort?: 'created' | 'updated'; page?: number; pageSize?: number } = {}) =>
+        request<ReportListResponse>(`/user/${encodeURIComponent(userId)}${qs({
+            status, portfolio_id: portfolioId, q: opts.q, sort: opts.sort, page: opts.page, page_size: opts.pageSize,
+        })}`),
+
+    duplicateReport: (reportId: number) =>
+        request<ReportResponse>(`/${reportId}/duplicate`, { method: 'POST' }),
+
+    // Version history
+    listVersions: (reportId: number) =>
+        request<ReportVersion[]>(`/${reportId}/versions`),
+
+    getVersion: (reportId: number, versionId: number) =>
+        request<ReportVersion>(`/${reportId}/versions/${versionId}`),
+
+    restoreVersion: (reportId: number, versionId: number) =>
+        request<ReportResponse>(`/${reportId}/versions/${versionId}/restore`, { method: 'POST' }),
+
+    // Editor writing assist
+    assist: (payload: {
+        action: AssistAction; html: string; instruction?: string; context?: string;
+        title?: string; company?: string; portfolio_id?: number;
+    }) => request<{ html: string }>('/assist', { method: 'POST', body: JSON.stringify(payload) }),
+
+    // Images pasted / dropped / picked into the editor
+    async uploadImage(file: Blob, filename = 'image.png'): Promise<string> {
+        const form = new FormData();
+        form.append('file', file, filename);
+        const res = await fetch(`${BASE}/images`, { method: 'POST', headers: { ...getAuthHeader() }, body: form });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({ detail: res.statusText }));
+            throw new Error(extractDetail(err.detail) || 'Image upload failed');
+        }
+        return (await res.json() as { url: string }).url;
+    },
+
+    // Email
+    emailStatus: () => request<EmailStatus>('/email/status'),
+
+    emailReport: (reportId: number, payload: EmailReportPayload) =>
+        request<EmailLogEntry>(`/${reportId}/email`, { method: 'POST', body: JSON.stringify(payload) }),
+
+    emailHistory: (reportId: number) =>
+        request<EmailLogEntry[]>(`/${reportId}/email/history`),
 
     publishReport: (reportId: number, userId: string) =>
         request<ReportResponse>(`/${reportId}/publish${qs({ user_id: userId })}`, { method: 'POST' }),

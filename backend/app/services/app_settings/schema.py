@@ -26,6 +26,7 @@ MODEL_ROLES: Dict[str, Tuple[str, str]] = {
     "macro_planner": ("Macro query planner", "gpt-4o-mini"),
     "macro_writer": ("Macro answer writer", "gpt-4o"),
     "summarizer": ("Chat summaries", "gpt-4o-mini"),
+    "writer": ("Report writing assist", "gpt-4o-mini"),
     "quant_supervisor": ("Quant supervisor", "gpt-4o"),
     "quant_agent": ("Quant sub-agents", "gpt-4o"),
 }

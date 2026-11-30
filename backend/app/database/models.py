@@ -207,6 +207,7 @@ class AnalystReport(Base):
 
     id                 = Column(Integer, primary_key=True, index=True)
     user_id            = Column(String, nullable=False, index=True)
+    title              = Column(String, nullable=True)   # analyst-chosen headline; falls back to company_name
     company_name       = Column(String, nullable=False, index=True)
     ticker             = Column(String, nullable=True, index=True)
     content_markdown   = Column(Text, nullable=True)
@@ -215,10 +216,37 @@ class AnalystReport(Base):
     source_session_ids = Column(JSON, default=list)
     portfolio_id       = Column(Integer, ForeignKey("portfolios.id"), nullable=True)
     status             = Column(SQLEnum(ReportStatus, values_callable=lambda enum_cls: [e.value for e in enum_cls], native_enum=False), default="draft", index=True)
+    published_at       = Column(DateTime, nullable=True, index=True)
     created_at         = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at         = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     portfolio = relationship("Portfolio", foreign_keys=[portfolio_id], back_populates="analyst_reports")
+
+
+class AnalystReportVersion(Base):
+    """Snapshot of a report taken on each explicit save (autosaves don't snapshot), so an analyst can roll back."""
+    __tablename__ = "analyst_report_versions"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    report_id    = Column(Integer, ForeignKey("analyst_reports.id", ondelete="CASCADE"), nullable=False, index=True)
+    title        = Column(String, nullable=True)
+    content_html = Column(Text, nullable=True)
+    word_count   = Column(Integer, default=0)
+    created_at   = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class ReportEmailLog(Base):
+    """One row per report email sent — shown as send history on My Reports."""
+    __tablename__ = "report_email_log"
+
+    id          = Column(Integer, primary_key=True, index=True)
+    report_id   = Column(Integer, ForeignKey("analyst_reports.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id     = Column(String, nullable=False, index=True)
+    recipients  = Column(JSON, default=list)
+    subject     = Column(String, nullable=True)
+    status      = Column(String, default="sent")   # sent | failed
+    error       = Column(Text, nullable=True)
+    created_at  = Column(DateTime, default=datetime.utcnow, index=True)
 
 
 class ReportDraftItem(Base):

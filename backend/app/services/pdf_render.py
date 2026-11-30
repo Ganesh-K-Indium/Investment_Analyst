@@ -290,10 +290,20 @@ def _render_image(pdf: FPDF, img: Tag, left: float, right: float) -> None:
     align = (img.get("align") or "center").lower()
     tmp_path = None
     try:
+        from app.services import report_assets
+        local_name = report_assets.local_name_from_url(src)
+        local_file = report_assets.local_path_for(local_name) if local_name else None
         suffix = ".png" if ".png" in src.lower() else ".jpg"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp_path = tmp.name
-        urllib.request.urlretrieve(src, tmp_path)
+        if local_file:
+            # An image uploaded into the report: read it from disk rather than over HTTP.
+            Path(tmp_path).write_bytes(local_file.read_bytes())
+        elif report_assets.is_public_http_url(src):
+            urllib.request.urlretrieve(src, tmp_path)
+        else:
+            # Report HTML is user-written: never fetch file:// or internal-network URLs while rendering it.
+            raise ValueError("image URL not allowed")
 
         from PIL import Image as PILImage
         with PILImage.open(tmp_path) as im:

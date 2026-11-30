@@ -8,7 +8,7 @@ import { create } from 'zustand';
 // and clears it.
 export interface PendingNavigation {
     portfolioId: string;
-    tab: 'Overview' | 'Secondary Research' | 'Quantitative Research';
+    tab: 'Overview' | 'Secondary Research' | 'Quantitative Research' | 'Creation';
     sessionId?: string;
 }
 

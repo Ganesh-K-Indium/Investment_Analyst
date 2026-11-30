@@ -87,10 +87,11 @@ Backend and web UI live together in this repository (`backend/` and `frontend/`)
 
 ### Platform
 
-Portfolio-scoped chat history with AI summaries, an analyst report clipboard with PDF export, a searchable repository for published reports, and Redis/Arq job queues so long analyses never block a request.
+Portfolio-scoped chat history with AI summaries, a report editor fed by a research clipboard (PDF export and email), a searchable repository for published reports, and Redis/Arq job queues so long analyses never block a request.
 
 | Feature | What you get |
 |---|---|
+| **Report creation** | A rich-text editor in each portfolio's Creation tab. Drag or insert clips from research answers, charts, summaries and your own notes; select text to have AI improve, shorten, expand or bullet it (you review before it changes anything); paste images; outline and focus mode. Drafts save as you type, explicit saves keep restorable versions, and a report can be published to the repository, downloaded as PDF or emailed with the PDF attached. |
 | **Analysis Dashboard** | Per portfolio: each holding's stance and pillar scores, what changed since the last run, alerts (new filings since the last analysis, downgrades, insider moves, stale or failed runs), live runs with cancel, and the full searchable history with retry, pin, tags and run comparison. Across portfolios: a review inbox, stance changes this week and a stance timeline per company. |
 | **Automatic re-runs** | ALPHA on a timetable or when a new filing arrives. Every schedule starts switched off and runs only once its owner turns it on; runs are skipped while the monthly budget is used up. Administrators can disable them with `analysis_schedules_allowed`. |
 | **Spend tracking** | Tokens and estimated cost for every model call and embedding, for any provider, including document reading and SEC ingestion, per run, per portfolio and per month. Models with no known price are counted in tokens and marked unpriced; set your own prices with `model_prices`. |
@@ -136,7 +137,7 @@ How a request flows, the RAG graph, ingestion, the document pipeline, the quant 
 | **Python 3.11, 3.12 or 3.13** | For running the backend on your machine. Not needed for the all-Docker route. |
 | **Node.js 20.19+** (22 LTS recommended) | For running the web UI on your machine. Not needed for the all-Docker route. |
 | **Tesseract OCR** | Reads scans. `python scripts/dev.py ocr add tesseract` installs it (winget on Windows, Homebrew on macOS); on Linux, `sudo apt install tesseract-ocr`. Found automatically on Windows, so `TESSERACT_CMD` is only for unusual locations. Included in the Docker image. See [OCR engines](#ocr-engines). |
-| **API keys** | **OpenAI** (required), **FRED** (macro data), **Google** (quant chart summaries). Optional: Tavily (web search), Anthropic, Gemini, Groq, Cohere, BLS, Cloudinary. |
+| **API keys** | **OpenAI** (required), **FRED** (macro data), **Google** (quant chart summaries). Optional: Tavily (web search), Anthropic, Gemini, Groq, Cohere, BLS, Cloudinary, an SMTP server (emailing reports). |
 
 Works the same on **Windows, macOS and Linux**. Every pinned package installs from a pre-built wheel on Windows x64, Linux (x86-64 and ARM) and Apple-silicon Macs, so no compiler is needed. On an Intel Mac, PyMuPDF builds from source (install Xcode's command-line tools first), or use Docker.
 
@@ -312,6 +313,8 @@ python -m app.core.config        # every setting, its value (secrets masked), wh
 | `JWT_SECRET_KEY`, `APP_SECRET_KEY`, `INTEGRATION_SECRET_KEY`, `MCP_SHARED_SECRET` | Login tokens, saved provider keys, connector credentials, the Postgres tool's per-user token. Required in production; generate with `python -c "import secrets; print(secrets.token_hex(32))"`. |
 | `CORS_ALLOWED_ORIGINS` | The web UI's address(es). |
 | `APP_ENV` | `production` turns on the startup checks below. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` (+ `SMTP_SECURITY`, `REPORT_EMAIL_ALLOWED_DOMAINS`) | Optional. Turns on emailing reports; without `SMTP_HOST` the Email button explains it is off. `REPORT_EMAIL_ALLOWED_DOMAINS` limits recipients to your firm's domains. |
+| `PUBLIC_API_URL` | This API's address as browsers and email readers reach it. Images pasted into reports are served from it when Cloudinary is not set. |
 
 ---
 
@@ -403,6 +406,8 @@ Investment_Analyst/
 | The UI build fails in Docker or locally | Node is older than 20.19. Use Node 22. |
 | Database errors after switching branches | The database is migrated past this branch's revision. Use a separate database (`COMPOSE_PROJECT_NAME`) or `alembic downgrade`. |
 | Charts have no hosted image | Cloudinary is not configured; charts are still generated. |
+| Email says it isn't set up on this server | `SMTP_HOST` is empty. Set the `SMTP_*` variables; `python -m app.core.config` shows what is in force. |
+| An image in an emailed report doesn't show for the reader | It was uploaded while Cloudinary was off and `PUBLIC_API_URL` is `localhost`. The attached PDF always has it; set `PUBLIC_API_URL` to the public address or configure Cloudinary. |
 | Older runs show no title, stance or cost on the dashboards | They were made before those fields existed: run `python scripts/dev.py backfill-insights` once. |
 | A model's cost shows "—" | Its price is unknown (a new or self-hosted model). Tokens are still counted; set a price with `model_prices` in `config.yaml`. |
 

@@ -80,6 +80,17 @@
 # cloudinary_cloud_name: ""  # Cloudinary chart hosting (optional; charts still work without it).
 # cloudinary_api_key: ""
 # cloudinary_api_secret: ""
+# public_api_url: "http://localhost:8000"  # This API's address as browsers and email readers reach it (report images uploaded without Cloudinary).
+
+# ── Outgoing email (sending reports) ────────────────────────────────────────────────────────────────────
+# smtp_host: ""  # SMTP server for emailing reports. Empty turns report email off.
+# smtp_port: 587  # 587 for STARTTLS, 465 for implicit TLS.
+# smtp_username: ""
+# smtp_password: ""
+# smtp_from: ""  # e.g. "Research <research@yourfirm.com>". Defaults to smtp_username.
+# smtp_security: "starttls"  # starttls | ssl | none
+# report_email_max_recipients: 20
+# report_email_allowed_domains: ""  # e.g. "yourfirm.com,partner.com". Empty allows any domain.
 
 # ── Quant MCP servers ───────────────────────────────────────────────────────────────────────────────────
 # mcp_host: "127.0.0.1"  # Host of the built-in MCP servers. Per server: MCP_<NAME>_URL / _ENABLED / _BIND.

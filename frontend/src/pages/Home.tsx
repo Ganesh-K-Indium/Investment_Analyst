@@ -285,7 +285,9 @@ export const Home: React.FC = () => {
         handleViewProject(project);
         setActiveDetailTab(pendingNav.tab);
         setMountedTabs(prev => new Set([...prev, pendingNav.tab]));
-        if (pendingNav.sessionId && pendingNav.tab !== 'Overview') setFocusSession({ tab: pendingNav.tab, sessionId: pendingNav.sessionId });
+        if (pendingNav.sessionId && (pendingNav.tab === 'Secondary Research' || pendingNav.tab === 'Quantitative Research')) {
+            setFocusSession({ tab: pendingNav.tab, sessionId: pendingNav.sessionId });
+        }
         clearPendingNav();
     }, [pendingNav, projects, clearPendingNav, handleViewProject]);
 

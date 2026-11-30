@@ -330,7 +330,8 @@ The API process is a single process by design: heavy work runs on workers, and a
 | `refresh_tokens` | One row per refresh token: single use, rotated on every refresh, grouped by sign-in (one per browser). A used token presented again after a 30-second grace window revokes its whole sign-in. |
 | `portfolios`, `sessions` | Named ticker collections and their conversation sessions. |
 | `chat_sessions`, `chat_messages`, `consolidated_summaries` | Conversation history for RAG and quant, with cached AI summaries. |
-| `analyst_reports`, `report_draft_items` | Published and draft reports (Postgres full-text search) and the clipboard. |
+| `analyst_reports`, `report_draft_items` | Draft and published reports (title, `published_at`; Postgres full-text search over title, company, ticker and body) and the research clipboard (clips from RAG, quant, summaries, and analyst notes). |
+| `analyst_report_versions`, `report_email_log` | A snapshot per explicit save (newest 30 kept; editor autosaves don't snapshot) and every report email attempt, sent or failed. |
 | `analysis_tasks` | Status, progress and results of background runs, with title, tickers, summary, outcome, timings, cost, failure kind, review state, pin and tags. |
 | `ticker_signals` | One ticker's outcome from one ALPHA run: stance, pillar directions and scores, fact counts, main risk. |
 | `analysis_schedules` | Opt-in re-run schedules per portfolio (off when created). |
@@ -359,7 +360,7 @@ Interactive documentation is served at `/docs`. Every route needs a JWT except s
 | Analysis dashboards | `/analysis` | `GET /config`, `/overview`, `/portfolios/{id}/pulse`, `/timeline/{ticker}` · schedules: `GET`/`POST /portfolios/{id}/schedules`, `PATCH`/`DELETE /schedules/{id}` |
 | Portfolios | `/portfolios` | CRUD, `GET /user/{user_id}`, `/dashboard/cross-portfolio`, `POST`/`GET /sessions` |
 | Chats | `/chats` | Sessions, messages, export, stats, summaries |
-| Reports | `/reports` | Clipboard (`/draft/items`), `POST /from-draft/{user_id}`, CRUD, `/search`, `/repository/stats`, publish, `GET /{id}/export/pdf` |
+| Reports | `/reports` | Clipboard (`/draft/items`, reorder), `POST /from-draft/{user_id}`, CRUD (`PUT ?autosave=true` skips versioning), `/search` (prefix matching), `/repository/stats`, publish, `POST /{id}/duplicate`, `GET /{id}/versions`, `POST /{id}/versions/{vid}/restore`, `POST /assist` (writing help, `writer` model role), `POST /images` + `GET /images/{name}` (editor uploads), `GET /email/status`, `POST /{id}/email`, `GET /{id}/email/history`, `GET /{id}/export/pdf` |
 | SEC filings | `/edgar` | `POST /ingest` (streamed), filing PDF download |
 | Form 4 | `/form4` | `POST /ingest`, `/ingest/batch`, `/ingest/stream` |
 | Filing library | `/documents` | List and facets, `POST /sync`, document, pages, `/pages/{n}/locate`, `/pdf`, `/ensure-pdf`, `/pdf-status` |

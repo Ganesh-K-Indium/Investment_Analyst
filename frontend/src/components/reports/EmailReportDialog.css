@@ -1,0 +1,262 @@
+.email-dlg {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-2) 0 var(--space-4);
+}
+
+.email-dlg__field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.email-dlg__field > label {
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-text-secondary);
+}
+
+.email-dlg__optional {
+    font-weight: var(--font-weight-normal);
+    color: var(--color-text-tertiary);
+}
+
+.email-dlg__field input,
+.email-dlg__field textarea {
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    font: inherit;
+    font-size: var(--font-size-sm);
+    resize: vertical;
+}
+
+.email-dlg__field input:focus-visible,
+.email-dlg__field textarea:focus-visible,
+.email-dlg__chips:focus-within {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+}
+
+.email-dlg__chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 38px;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-primary);
+    cursor: text;
+}
+
+.email-dlg__chips--error { border-color: var(--color-error); }
+
+.email-dlg__chips input {
+    flex: 1;
+    min-width: 160px;
+    border: none;
+    padding: var(--space-1);
+    outline: none;
+}
+
+.email-dlg__chips input:focus-visible { outline: none; }
+
+.email-dlg__chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 4px 2px 8px;
+    border-radius: var(--radius-full);
+    background: var(--color-bg-tertiary);
+    color: var(--color-text-primary);
+    font-size: var(--font-size-sm);
+}
+
+.email-dlg__chip--bad {
+    background: var(--color-error-light);
+    color: var(--color-error-dark);
+}
+
+.email-dlg__chip button {
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+    padding: 0 4px;
+    border-radius: var(--radius-full);
+}
+
+.email-dlg__chip button:hover { background: var(--color-overlay-10); }
+
+.email-dlg__options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+}
+
+.email-dlg__options label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    cursor: pointer;
+}
+
+.email-dlg__hint {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--color-text-tertiary);
+}
+
+.email-dlg__error {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--color-error);
+}
+
+.email-dlg__error--block {
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--color-error-light);
+    color: var(--color-error-dark);
+    font-size: var(--font-size-sm);
+}
+
+.email-dlg__link {
+    align-self: flex-start;
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--color-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+}
+
+.email-dlg__link:hover { text-decoration: underline; }
+
+.email-dlg__notice,
+.email-dlg__success {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+    background: var(--color-bg-secondary);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+}
+
+.email-dlg__success {
+    border-color: var(--color-success-border);
+    background: var(--color-success-surface);
+}
+
+.email-dlg__notice strong,
+.email-dlg__success strong { color: var(--color-text-primary); }
+
+.email-dlg__notice code {
+    font-family: var(--font-family-mono);
+    font-size: 12px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--color-code-bg);
+}
+
+.email-dlg__history {
+    border-top: 1px solid var(--color-border-light);
+    padding-top: var(--space-3);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+}
+
+.email-dlg__history summary {
+    cursor: pointer;
+    font-weight: var(--font-weight-medium);
+}
+
+.email-dlg__history ul {
+    list-style: none;
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.email-dlg__history li {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: var(--space-3);
+    align-items: baseline;
+}
+
+.email-dlg__h-status {
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+}
+
+.email-dlg__h-status--sent { color: var(--color-success-dark); }
+.email-dlg__h-status--failed { color: var(--color-error); }
+
+.email-dlg__h-to {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.email-dlg__h-when {
+    color: var(--color-text-tertiary);
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+}
+
+.email-dlg__footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--color-border-light);
+}
+
+.email-dlg__btn {
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border);
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+}
+
+.email-dlg__btn:hover:not(:disabled) { background: var(--color-bg-secondary); }
+
+.email-dlg__btn--primary {
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+    color: var(--color-text-inverse);
+}
+
+.email-dlg__btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); }
+
+.email-dlg__btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.email-dlg__btn:focus-visible,
+.email-dlg__link:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}

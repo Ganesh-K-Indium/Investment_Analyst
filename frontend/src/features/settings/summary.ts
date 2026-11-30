@@ -49,7 +49,7 @@ export function sectionSummary(id: string, s: Settings): string {
 export const GROUPS: Record<string, { title: string; hint?: string; keys: string[] }[]> = {
     models: [
         { title: 'Writing and analysis', hint: 'These produce what you read, so they get the stronger models.', keys: ['generator_model', 'analysis_model', 'macro_writer_model', 'quant_supervisor_model', 'quant_agent_model', 'temperature'] },
-        { title: 'Planning and checking', hint: 'Short, structured jobs. A smaller model is usually enough.', keys: ['router_model', 'grader_model', 'verifier_model', 'rewriter_model', 'macro_planner_model', 'summarizer_model'] },
+        { title: 'Planning and checking', hint: 'Short, structured jobs. A smaller model is usually enough.', keys: ['router_model', 'grader_model', 'verifier_model', 'rewriter_model', 'macro_planner_model', 'summarizer_model', 'writer_model'] },
         { title: 'Limits', keys: ['request_timeout', 'max_retries', 'monthly_token_budget'] },
     ],
     retrieval: [

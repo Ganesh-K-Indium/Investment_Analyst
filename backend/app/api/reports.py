@@ -3,12 +3,13 @@ Report Repository API
 Phase A: Draft clipboard endpoints (backend replacement for localStorage)
 Phase B: Analyst report CRUD + PDF export
 """
-from fastapi import APIRouter, HTTPException, Depends, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Depends, Query, File, UploadFile
+from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, Field
 from typing import Optional, List, Any, Dict
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime
+import asyncio
 import io
 
 from app.database.connection import get_db_session
@@ -19,7 +20,7 @@ from app.services import report as report_svc
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
 _VALID_ITEM_TYPES = {"text", "image", "summary"}
-_VALID_SOURCES = {"rag", "quant", "summary"}
+_VALID_SOURCES = {"rag", "quant", "summary", "note"}
 
 
 # ---------------------------------------------------------------------------
@@ -33,7 +34,7 @@ class DraftItemCreate(BaseModel):
     content: Optional[str] = Field(None, description="Markdown text or summary body")
     html: Optional[str] = Field(None, description="Rich-text HTML for this clip (sanitized server-side)")
     image_url: Optional[str] = Field(None, description="Cloudinary URL for chart images")
-    source: Optional[str] = Field(None, description="rag | quant | summary")
+    source: Optional[str] = Field(None, description="rag | quant | summary | note (written by the analyst)")
     session_id: Optional[str] = Field(None, description="Originating chat session ID")
     label: Optional[str] = Field(None, description="User-editable label shown in creation tab")
     sort_order: Optional[int] = Field(0, description="Display position (0 = top)")
@@ -225,6 +226,7 @@ async def clear_draft_items(
 
 class ReportCreate(BaseModel):
     user_id: str = Field(..., description="Author user ID")
+    title: Optional[str] = Field(None, max_length=300, description="Report headline; defaults to the company name")
     company_name: str
     ticker: Optional[str] = None
     content_markdown: Optional[str] = None
@@ -235,6 +237,7 @@ class ReportCreate(BaseModel):
 
 
 class ReportUpdate(BaseModel):
+    title: Optional[str] = Field(None, max_length=300)
     company_name: Optional[str] = None
     ticker: Optional[str] = None
     content_markdown: Optional[str] = None
@@ -248,6 +251,7 @@ class ReportResponse(BaseModel):
     id: int
     user_id: str
     author_name: str
+    title: Optional[str] = None
     company_name: str
     ticker: Optional[str]
     content_markdown: Optional[str]
@@ -256,6 +260,7 @@ class ReportResponse(BaseModel):
     source_session_ids: List[str]
     portfolio_id: Optional[int]
     status: str
+    published_at: Optional[str] = None
     created_at: str
     updated_at: str
 
@@ -265,6 +270,7 @@ class ReportResponse(BaseModel):
             id=r.id,
             user_id=r.user_id,
             author_name=(await report_svc.resolve_author_name(db, r.user_id)) if db else r.user_id,
+            title=r.title,
             company_name=r.company_name,
             ticker=r.ticker,
             content_markdown=r.content_markdown,
@@ -273,6 +279,7 @@ class ReportResponse(BaseModel):
             source_session_ids=r.source_session_ids or [],
             portfolio_id=r.portfolio_id,
             status=r.status.value if r.status else "draft",
+            published_at=r.published_at.isoformat() + "Z" if getattr(r, "published_at", None) else None,
             created_at=r.created_at.isoformat() + "Z" if r.created_at else "",
             updated_at=r.updated_at.isoformat() + "Z" if r.updated_at else "",
         )
@@ -343,8 +350,82 @@ async def create_report(
         image_urls=payload.image_urls,
         source_session_ids=payload.source_session_ids,
         portfolio_id=payload.portfolio_id,
+        title=payload.title,
     )
     return await ReportResponse.from_orm_async(report, db)
+
+
+# ---------------------------------------------------------------------------
+# Editor helpers: writing assist, images, email availability
+# (declared before /{report_id} routes so their literal paths win)
+# ---------------------------------------------------------------------------
+
+class AssistRequest(BaseModel):
+    action: str = Field(..., description="improve | shorten | expand | simplify | professional | bullets | summarize | fix | headline | continue | custom")
+    html: str = Field("", max_length=30_000, description="The selected HTML fragment")
+    instruction: Optional[str] = Field(None, max_length=1000, description="Free-text instruction for action=custom")
+    context: Optional[str] = Field(None, max_length=8000, description="Plain text around the selection, for tone and facts")
+    title: Optional[str] = Field(None, max_length=300)
+    company: Optional[str] = Field(None, max_length=300)
+    portfolio_id: Optional[int] = None
+
+
+class AssistResponse(BaseModel):
+    html: str
+
+
+@router.post("/assist", response_model=AssistResponse)
+async def assist_writing(
+    payload: AssistRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Rewrite / shorten / expand / bullet-ize a selection of the report, or continue writing from it."""
+    from app.services import report_assist, run_context
+    from app.services.llm_providers.factory import ProviderNotConfigured
+    try:
+        async with run_context.run_context(db, current_user.id, payload.portfolio_id, roles=("writer",)):
+            out = await report_assist.assist(payload.action, payload.html, payload.instruction, payload.context,
+                                             payload.title, payload.company)
+    except (ValueError, ProviderNotConfigured) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 - provider/network errors: show a plain message
+        raise HTTPException(status_code=502, detail=f"Writing assist failed: {str(e)[:300]}")
+    return AssistResponse(html=out)
+
+
+@router.post("/images", status_code=201)
+async def upload_report_image(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Upload an image pasted or dropped into the editor. Returns {"url"} to embed."""
+    from app.services import report_assets
+    data = await file.read(report_assets.MAX_IMAGE_BYTES + 1)
+    try:
+        url = await report_assets.save_image(data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"url": url}
+
+
+@router.get("/images/{name}", include_in_schema=False)
+async def get_report_image(name: str):
+    """Serve an uploaded report image. Unauthenticated by design: names are unguessable 128-bit tokens (see report_assets)."""
+    from app.services import report_assets
+    path = report_assets.local_path_for(name)
+    if not path:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/email/status")
+async def email_status(current_user: User = Depends(get_current_user)):
+    """Whether report email is set up on this server, and its limits."""
+    from app.services import report_email
+    return report_email.status()
 
 
 @router.get("/repository/stats")
@@ -374,6 +455,8 @@ async def list_user_reports(
     portfolio_id: Optional[int] = None,
     from_date: Optional[datetime] = Query(None, description="ISO date — earliest created_at"),
     to_date: Optional[datetime] = Query(None, description="ISO date — latest created_at"),
+    q: Optional[str] = Query(None, max_length=200, description="Match title, company or ticker"),
+    sort: str = Query("created", pattern="^(created|updated)$"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db_session),
@@ -385,7 +468,7 @@ async def list_user_reports(
         db=db, user_id=user_id, status=status,
         company=company, ticker=ticker,
         portfolio_id=portfolio_id, from_date=from_date, to_date=to_date,
-        page=page, page_size=page_size,
+        page=page, page_size=page_size, text_query=q, sort=sort,
     )
     return ReportListResponse(
         total=result["total"], page=result["page"], page_size=result["page_size"],
@@ -406,12 +489,12 @@ async def list_published_reports(
     db: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """Fund Manager view — all published reports with optional filters."""
+    """Fund Manager view — all published reports with optional filters, most recently published first."""
     result = await report_svc.list_reports(
         db=db, user_id=author, status="published",
         company=company, ticker=ticker,
         portfolio_id=portfolio_id, from_date=from_date, to_date=to_date,
-        page=page, page_size=page_size,
+        page=page, page_size=page_size, sort="published",
     )
     return ReportListResponse(
         total=result["total"], page=result["page"], page_size=result["page_size"],
@@ -466,10 +549,11 @@ async def update_report(
     report_id: int,
     payload: ReportUpdate,
     user_id: str,
+    autosave: bool = Query(False, description="Editor autosave: update without adding a version to history"),
     db: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """Update a report's content or metadata. Only the author can edit."""
+    """Update a report's content or metadata. Only the author can edit. Explicit saves add a version to history."""
     verify_user_id_matches(user_id, current_user)
     existing = await report_svc.get_report(db, report_id)
     if not existing:
@@ -478,7 +562,7 @@ async def update_report(
 
     report = await report_svc.update_report(
         db=db, report_id=report_id, user_id=user_id,
-        patch=payload.model_dump(exclude_none=True),
+        patch=payload.model_dump(exclude_none=True), snapshot=not autosave,
     )
     if not report:
         raise HTTPException(status_code=404, detail="Report not found or not owned by user")
@@ -531,6 +615,160 @@ async def delete_report(
 
 
 # ---------------------------------------------------------------------------
+# Version history + duplicate
+# ---------------------------------------------------------------------------
+
+class ReportVersionResponse(BaseModel):
+    id: int
+    report_id: int
+    title: Optional[str]
+    word_count: int
+    created_at: str
+    content_html: Optional[str] = None
+
+
+def _version_out(v, with_content: bool = False) -> ReportVersionResponse:
+    return ReportVersionResponse(
+        id=v.id, report_id=v.report_id, title=v.title, word_count=v.word_count or 0,
+        created_at=v.created_at.isoformat() + "Z" if v.created_at else "",
+        content_html=v.content_html if with_content else None,
+    )
+
+
+async def _owned_report(db: AsyncSession, report_id: int, current_user: User):
+    report = await report_svc.get_report(db, report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    verify_owner(report.user_id, current_user)
+    return report
+
+
+@router.get("/{report_id}/versions", response_model=List[ReportVersionResponse])
+async def list_report_versions(
+    report_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Saved versions of a report, newest first (content omitted — fetch one to preview it)."""
+    await _owned_report(db, report_id, current_user)
+    return [_version_out(v) for v in await report_svc.list_versions(db, report_id)]
+
+
+@router.get("/{report_id}/versions/{version_id}", response_model=ReportVersionResponse)
+async def get_report_version(
+    report_id: int,
+    version_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+):
+    await _owned_report(db, report_id, current_user)
+    for v in await report_svc.list_versions(db, report_id):
+        if v.id == version_id:
+            return _version_out(v, with_content=True)
+    raise HTTPException(status_code=404, detail="Version not found")
+
+
+@router.post("/{report_id}/versions/{version_id}/restore", response_model=ReportResponse)
+async def restore_report_version(
+    report_id: int,
+    version_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Make an earlier version current. The state being replaced stays in history."""
+    report = await _owned_report(db, report_id, current_user)
+    restored = await report_svc.restore_version(db, report_id, version_id, report.user_id)
+    if not restored:
+        raise HTTPException(status_code=404, detail="Version not found")
+    return await ReportResponse.from_orm_async(restored, db)
+
+
+@router.post("/{report_id}/duplicate", response_model=ReportResponse, status_code=201)
+async def duplicate_report(
+    report_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Copy one of your reports into a new draft."""
+    report = await _owned_report(db, report_id, current_user)
+    copy = await report_svc.duplicate_report(db, report_id, report.user_id)
+    return await ReportResponse.from_orm_async(copy, db)
+
+
+# ---------------------------------------------------------------------------
+# Email
+# ---------------------------------------------------------------------------
+
+class ReportEmailRequest(BaseModel):
+    to: List[str] = Field(..., min_length=1, max_length=200)
+    cc: List[str] = Field(default_factory=list, max_length=200)
+    subject: Optional[str] = Field(None, max_length=250)
+    message: Optional[str] = Field(None, max_length=5000, description="Personal note shown above the report")
+    attach_pdf: bool = True
+    include_body: bool = Field(True, description="Also put the report itself in the email body")
+
+
+class ReportEmailLogResponse(BaseModel):
+    id: int
+    recipients: List[str]
+    subject: Optional[str]
+    status: str
+    error: Optional[str]
+    created_at: str
+
+
+def _email_log_out(row) -> ReportEmailLogResponse:
+    return ReportEmailLogResponse(
+        id=row.id, recipients=row.recipients or [], subject=row.subject, status=row.status or "sent",
+        error=row.error, created_at=row.created_at.isoformat() + "Z" if row.created_at else "",
+    )
+
+
+@router.post("/{report_id}/email", response_model=ReportEmailLogResponse)
+async def email_report(
+    report_id: int,
+    payload: ReportEmailRequest,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Email a report (PDF attached): any of your own, or any published report in the repository.
+    Fails with 502 if the mail server rejects it; every attempt is logged."""
+    from app.services import report_email
+    report = await report_svc.get_report(db, report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if (report.status.value if report.status else "draft") != "published":
+        verify_owner(report.user_id, current_user)
+    sender_name = await report_svc.resolve_author_name(db, str(current_user.id))
+    try:
+        log = await report_email.send_report(
+            db, report, sender_user_id=str(current_user.id), sender_name=sender_name,
+            sender_email=getattr(current_user, "email", None),
+            to=payload.to, cc=payload.cc, subject=payload.subject, message=payload.message,
+            attach_pdf=payload.attach_pdf, include_body=payload.include_body,
+            author_name=await report_svc.resolve_author_name(db, report.user_id),
+        )
+    except report_email.EmailNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if log.status != "sent":
+        raise HTTPException(status_code=502, detail=f"The mail server did not accept the email: {log.error or 'unknown error'}")
+    return _email_log_out(log)
+
+
+@router.get("/{report_id}/email/history", response_model=List[ReportEmailLogResponse])
+async def report_email_history(
+    report_id: int,
+    db: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services import report_email
+    await _owned_report(db, report_id, current_user)
+    return [_email_log_out(r) for r in await report_email.history(db, report_id)]
+
+
+# ---------------------------------------------------------------------------
 # PDF export
 # ---------------------------------------------------------------------------
 
@@ -546,9 +784,7 @@ async def export_report_pdf(
     Renders metadata header + markdown body + embedded chart images.
     """
     try:
-        from fpdf import FPDF
-        import urllib.request
-        import tempfile, os
+        from app.services.report_pdf import build_report_pdf, report_pdf_filename
     except ImportError:
         raise HTTPException(
             status_code=501,
@@ -561,220 +797,9 @@ async def export_report_pdf(
     if (report.status.value if report.status else "draft") == "draft":
         verify_owner(report.user_id, current_user)
 
-    def _safe(text: str, keep_extra: bool = False) -> str:
-        """Sanitize text to latin-1 range for Helvetica; replace common Unicode."""
-        replacements = {
-            "\u2014": "--", "\u2013": "-", "\u2018": "'", "\u2019": "'",
-            "\u201c": '"', "\u201d": '"', "\u2022": "*", "\u2026": "...",
-            "\u00a0": " ", "\u2212": "-",
-        }
-        for ch, rep in replacements.items():
-            text = text.replace(ch, rep)
-        if keep_extra:
-            # Rich-text path: € and a few symbols are drawn with a fallback font
-            # by pdf_render; everything else outside latin-1 still becomes "?".
-            from app.services.pdf_render import EXTRA_GLYPHS
-            return "".join(c if ord(c) < 256 or c in EXTRA_GLYPHS else "?" for c in text)
-        return text.encode("latin-1", errors="replace").decode("latin-1")
-
-    pdf = FPDF()
-    family = "Helvetica"
-    pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.add_page()
-
-    w = pdf.epw  # effective page width (page width minus margins)
-
-    # --- Header ---
-    company_line = _safe(report.company_name + (f"  ({report.ticker})" if report.ticker else ""))
-    pdf.set_font("Helvetica", "B", 20)
-    pdf.multi_cell(w, 10, company_line, align="C")
-    pdf.ln(2)
-
-    pdf.set_font("Helvetica", "", 10)
-    pdf.cell(w, 6, f"Author: {_safe(report.user_id)}", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(w, 6, f"Date: {report.created_at.strftime('%Y-%m-%d') if report.created_at else ''}", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(4)
-
-    # Divider
-    pdf.set_draw_color(180, 180, 180)
-    pdf.line(pdf.get_x(), pdf.get_y(), pdf.get_x() + w, pdf.get_y())
-    pdf.ln(4)
-
-    # --- Body ---
-    if report.content_html:
-        # Rich-text path — walks the sanitized editor HTML directly (see
-        # pdf_render.py) instead of fpdf2's own write_html(), which ignores
-        # inline color/background on anything but heading tags, doesn't
-        # understand rgb()/rgba() colors, and crashes on TipTap's
-        # width="450px"-style <img> attributes.
-        from app.services.pdf_render import render_content_html
-        render_content_html(pdf, _safe(report.content_html, keep_extra=True))
-    elif report.content_markdown:
-        import re
-
-        def render_inline(text: str) -> str:
-            """Strip inline markdown markers for safe() — bold/italic handled via font switching."""
-            text = re.sub(r'\*\*(.+?)\*\*', r'\1', text)
-            text = re.sub(r'__(.+?)__', r'\1', text)
-            text = re.sub(r'\*(.+?)\*', r'\1', text)
-            text = re.sub(r'_(.+?)_', r'\1', text)
-            text = re.sub(r'`(.+?)`', r'\1', text)
-            return text
-
-        def has_bold(text: str) -> bool:
-            return bool(re.search(r'\*\*(.+?)\*\*|__(.+?)__', text))
-
-        def has_italic(text: str) -> bool:
-            return bool(re.search(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|(?<!_)_(?!_)(.+?)(?<!_)_(?!_)', text))
-
-        lines = report.content_markdown.splitlines()
-        i = 0
-        list_counter = 0  # for ordered lists
-
-        while i < len(lines):
-            line = lines[i]
-            stripped = line.strip()
-
-            # ── Headings ──────────────────────────────────────────────────
-            if stripped.startswith("#### "):
-                pdf.set_font("Helvetica", "B", 11)
-                pdf.multi_cell(w, 7, _safe(render_inline(stripped[5:])))
-                pdf.set_font("Helvetica", "", 11)
-            elif stripped.startswith("### "):
-                pdf.set_font("Helvetica", "B", 12)
-                pdf.multi_cell(w, 7, _safe(render_inline(stripped[4:])))
-                pdf.set_font("Helvetica", "", 11)
-            elif stripped.startswith("## "):
-                pdf.ln(2)
-                pdf.set_font("Helvetica", "B", 14)
-                pdf.multi_cell(w, 9, _safe(render_inline(stripped[3:])))
-                pdf.set_font("Helvetica", "", 11)
-                pdf.ln(1)
-            elif stripped.startswith("# "):
-                pdf.ln(2)
-                pdf.set_font("Helvetica", "B", 16)
-                pdf.multi_cell(w, 10, _safe(render_inline(stripped[2:])))
-                pdf.set_font("Helvetica", "", 11)
-                pdf.ln(1)
-
-            # ── Horizontal rule ───────────────────────────────────────────
-            elif stripped in ("---", "***", "___"):
-                pdf.set_draw_color(180, 180, 180)
-                pdf.line(pdf.get_x(), pdf.get_y(), pdf.get_x() + w, pdf.get_y())
-                pdf.ln(4)
-
-            # ── Ordered list ──────────────────────────────────────────────
-            elif re.match(r'^\d+\.\s', stripped):
-                m = re.match(r'^(\d+)\.\s+(.*)', stripped)
-                if m:
-                    num, text = m.group(1), m.group(2)
-                    indent = "    "
-                    font = "B" if has_bold(text) else ""
-                    pdf.set_font("Helvetica", font, 11)
-                    pdf.multi_cell(w, 6, _safe(f"{indent}{num}. {render_inline(text)}"))
-                    pdf.set_font("Helvetica", "", 11)
-
-            # ── Unordered list ────────────────────────────────────────────
-            elif re.match(r'^[-*+]\s', stripped):
-                text = re.sub(r'^[-*+]\s+', '', stripped)
-                indent = "    "
-                # Detect nesting from raw indentation
-                raw_indent = len(line) - len(line.lstrip())
-                if raw_indent >= 4:
-                    indent = "        "
-                font = "B" if has_bold(text) else ""
-                pdf.set_font("Helvetica", font, 11)
-                pdf.multi_cell(w, 6, _safe(f"{indent}* {render_inline(text)}"))
-                pdf.set_font("Helvetica", "", 11)
-
-            # ── Blockquote ────────────────────────────────────────────────
-            elif stripped.startswith("> "):
-                pdf.set_font("Helvetica", "I", 10)
-                pdf.set_text_color(100, 100, 100)
-                pdf.multi_cell(w - 8, 6, _safe(render_inline(stripped[2:])), new_x="LMARGIN", new_y="NEXT")
-                pdf.set_text_color(0, 0, 0)
-                pdf.set_font("Helvetica", "", 11)
-
-            # ── Code block (``` ... ```) ───────────────────────────────────
-            elif stripped.startswith("```"):
-                code_lines = []
-                i += 1
-                while i < len(lines) and not lines[i].strip().startswith("```"):
-                    code_lines.append(lines[i])
-                    i += 1
-                if code_lines:
-                    pdf.set_font("Courier", "", 9)
-                    pdf.set_fill_color(245, 245, 245)
-                    code_text = "\n".join(code_lines)
-                    pdf.multi_cell(w, 5, _safe(code_text), fill=True)
-                    pdf.set_fill_color(255, 255, 255)
-                    pdf.set_font("Helvetica", "", 11)
-                    pdf.ln(2)
-
-            # ── Markdown table ────────────────────────────────────────────
-            elif stripped.startswith("|") and "|" in stripped[1:]:
-                # Collect all table rows
-                table_rows = []
-                while i < len(lines) and lines[i].strip().startswith("|"):
-                    row = lines[i].strip()
-                    # Skip separator rows (|---|---|)
-                    if not re.match(r'^\|[\s\-:|]+\|$', row):
-                        cells = [c.strip() for c in row.strip("|").split("|")]
-                        table_rows.append(cells)
-                    i += 1
-                i -= 1  # outer loop will increment
-
-                if table_rows:
-                    col_count = max(len(r) for r in table_rows)
-                    col_w = w / col_count
-                    is_header = True
-                    pdf.set_fill_color(240, 240, 240)
-                    for row in table_rows:
-                        pdf.set_font("Helvetica", "B" if is_header else "", 10)
-                        x_start = pdf.get_x()
-                        y_start = pdf.get_y()
-                        max_h = 6
-                        for ci, cell in enumerate(row[:col_count]):
-                            pdf.set_xy(x_start + ci * col_w, y_start)
-                            pdf.multi_cell(col_w, max_h, _safe(render_inline(cell)),
-                                           border=1, fill=is_header, new_x="RIGHT", new_y="TOP")
-                        pdf.set_xy(x_start, y_start + max_h)
-                        is_header = False
-                    pdf.set_fill_color(255, 255, 255)
-                    pdf.set_font("Helvetica", "", 11)
-                    pdf.ln(3)
-
-            # ── HTML table (kept by turndown) ─────────────────────────────
-            elif stripped.lower().startswith("<table"):
-                # Collect raw HTML table lines and skip them (can't render HTML natively)
-                while i < len(lines) and not lines[i].strip().lower().startswith("</table"):
-                    i += 1
-                pdf.set_font("Helvetica", "I", 9)
-                pdf.set_text_color(130, 130, 130)
-                pdf.multi_cell(w, 5, "[Table — see report in browser for full view]")
-                pdf.set_text_color(0, 0, 0)
-                pdf.set_font("Helvetica", "", 11)
-
-            # ── Blank line ────────────────────────────────────────────────
-            elif stripped == "":
-                pdf.ln(3)
-
-            # ── Regular paragraph (with inline bold/italic detection) ─────
-            else:
-                if has_bold(stripped):
-                    pdf.set_font("Helvetica", "B", 11)
-                elif has_italic(stripped):
-                    pdf.set_font("Helvetica", "I", 11)
-                else:
-                    pdf.set_font("Helvetica", "", 11)
-                pdf.multi_cell(w, 6, _safe(render_inline(stripped)))
-                pdf.set_font("Helvetica", "", 11)
-
-            i += 1
-
-    # --- Output ---
-    pdf_bytes = pdf.output()
-    filename = f"report_{report_id}_{report.company_name.replace(' ', '_')}.pdf"
+    author = await report_svc.resolve_author_name(db, report.user_id)
+    pdf_bytes = await asyncio.to_thread(build_report_pdf, report, author)
+    filename = report_pdf_filename(report)
     disposition = f'inline; filename="{filename}"' if inline else f'attachment; filename="{filename}"'
 
     return StreamingResponse(

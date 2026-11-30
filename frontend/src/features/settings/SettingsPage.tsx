@@ -136,7 +136,7 @@ export const SettingsPage: React.FC = () => {
         setDraft(d => {
             const m: Record<string, unknown> = { ...d.models, default_provider: p.id };
             ['generator', 'analysis', 'macro_writer', 'quant_supervisor', 'quant_agent'].forEach(r => { m[`${r}_model`] = strong; });
-            ['router', 'grader', 'verifier', 'rewriter', 'macro_planner', 'summarizer'].forEach(r => { m[`${r}_model`] = light; });
+            ['router', 'grader', 'verifier', 'rewriter', 'macro_planner', 'summarizer', 'writer'].forEach(r => { m[`${r}_model`] = light; });
             const docs = p.vision ? { ...d.documents, vision_model_primary: strong, vision_model_secondary: light } : d.documents;
             return { ...d, models: m, documents: docs };
         });

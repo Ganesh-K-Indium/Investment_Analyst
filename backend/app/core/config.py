@@ -186,6 +186,17 @@ class Settings(BaseSettings):
     cloudinary_cloud_name: str = Field("", description="Cloudinary chart hosting (optional; charts still work without it).")
     cloudinary_api_key: str = Field("", description="")
     cloudinary_api_secret: str = Field("", description="")
+    public_api_url: str = Field("http://localhost:8000", description="This API's address as browsers and email readers reach it. Used for images analysts upload into reports when Cloudinary is not set.")
+
+    # ── Outgoing email (sending reports) ─────────────────────────────────────
+    smtp_host: str = Field("", description="SMTP server for emailing reports. Empty turns report email off.")
+    smtp_port: int = Field(587, ge=1, le=65535, description="587 for STARTTLS, 465 for implicit TLS.")
+    smtp_username: str = Field("", description="")
+    smtp_password: str = Field("", description="")
+    smtp_from: str = Field("", description="From address, e.g. \"Research <research@yourfirm.com>\". Defaults to smtp_username.")
+    smtp_security: Literal["starttls", "ssl", "none"] = Field("starttls", description="starttls (port 587), ssl (port 465) or none (local relay only).")
+    report_email_max_recipients: int = Field(20, ge=1, le=200, description="Most recipients (to + cc) one report email may have.")
+    report_email_allowed_domains: str = Field("", description="Comma-separated recipient domains reports may be sent to (e.g. yourfirm.com). Empty allows any domain.")
 
     # ── Quant MCP servers ────────────────────────────────────────────────────
     mcp_host: str = Field("127.0.0.1", description="Host of the built-in MCP servers. Per server: MCP_<NAME>_URL / _ENABLED / _BIND.")

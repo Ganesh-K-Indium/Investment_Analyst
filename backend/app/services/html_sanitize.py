@@ -8,17 +8,22 @@ never trust client-side sanitization alone.
 import re
 import nh3
 
+# Everything the report editor emits must be listed here, or it is silently lost on save
+# (e.g. <mark> highlights, <hr> dividers, image width/align from the resize handles).
 _ALLOWED_TAGS = {
-    "p", "br", "strong", "em", "u", "s", "span",
+    "p", "br", "strong", "em", "u", "s", "span", "mark", "sub", "sup",
     "h1", "h2", "h3", "h4", "h5", "h6",
     "ul", "ol", "li",
-    "table", "thead", "tbody", "tr", "th", "td",
-    "a", "img", "blockquote", "code", "pre", "div",
+    "table", "thead", "tbody", "tr", "th", "td", "colgroup", "col",
+    "a", "img", "blockquote", "code", "pre", "div", "hr",
 }
 
 _ALLOWED_ATTRIBUTES = {
     "a": {"href", "title"},
-    "img": {"src", "alt", "class", "style"},
+    "img": {"src", "alt", "title", "class", "style", "width", "align"},
+    "mark": {"data-color"},
+    "td": {"colspan", "rowspan", "colwidth"},
+    "th": {"colspan", "rowspan", "colwidth"},
     "*": {"style", "class"},
 }
 
