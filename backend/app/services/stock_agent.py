@@ -19,6 +19,12 @@ logger = logging.getLogger("app.services.stock_agent")
 _stock_supervisor = None
 _stock_saver = None
 _agents_initialized = False
+_missing_servers: list[str] = []   # MCP servers that were down at startup, so their agents are left out
+_last_refresh_check = 0.0
+_refresh_lock = asyncio.Lock()
+
+STARTUP_WAIT_S = 25        # how long startup waits for the MCP servers (all in parallel)
+REFRESH_EVERY_S = 30       # how often a query may re-check servers that were down
 
 
 async def wait_for_server(url: str, timeout: int = 10) -> bool:
@@ -68,7 +74,7 @@ async def initialize_stock_agents(checkpointer: Optional[BaseCheckpointSaver] = 
     Returns:
         Tuple of (supervisor, initialized_status)
     """
-    global _stock_supervisor, _stock_saver, _agents_initialized
+    global _stock_supervisor, _stock_saver, _agents_initialized, _missing_servers
 
     if _agents_initialized and _stock_supervisor is not None:
         logger.info("Stock agents already initialized, reusing...")
@@ -91,12 +97,12 @@ async def initialize_stock_agents(checkpointer: Optional[BaseCheckpointSaver] = 
         logger.info("Checking MCP servers...")
         servers = [(m["url"], m["label"]) for m in mcp_registry.all_servers() if m["enabled"] and m["key"] != "postgres"]
         
-        server_status = {}
-        servers_ready = []
-        for url, name in servers:
-            ready = await wait_for_server(url, timeout=5)
-            server_status[name] = ready
-            servers_ready.append(ready)
+        # All at once, with room for servers still starting alongside this process (a sequential 5 s each used to drop
+        # Stock Information on a slow start and leave its agent out until the next restart).
+        results = await asyncio.gather(*(wait_for_server(url, timeout=STARTUP_WAIT_S) for url, _ in servers))
+        server_status = {name: ready for (_, name), ready in zip(servers, results)}
+        servers_ready = list(results)
+        for (url, name), ready in zip(servers, results):
             if not ready:
                 logger.warning(f"WARNING: {name} server not responding at {url}")
 
@@ -204,7 +210,7 @@ async def initialize_stock_agents(checkpointer: Optional[BaseCheckpointSaver] = 
         postgres_agent = None
         if not postgres_server["enabled"]:
             logger.info("   Skipping postgres_agent (disabled)")
-        elif not await wait_for_server(postgres_server["url"], timeout=3):
+        elif not await wait_for_server(postgres_server["url"], timeout=STARTUP_WAIT_S):
             logger.info("   Skipping postgres_agent (MCP server not ready at %s)", postgres_server["url"])
         else:
             try:
@@ -296,8 +302,15 @@ CAPABILITIES:
 ROUTING RULES:
 - The user names one of their connected data providers ("use my Alpha Vantage / Polygon / ... key", "from my data source"), or asks for data from a provider the built-in agents do not cover -> data_sources_agent (if available); it says plainly when none is connected
 - The user's own connected tools / servers / "my tool X" / their internal systems -> custom_tools_agent (if available); it says plainly when the user has connected none
-- Company name mentioned -> ticker_finder_agent FIRST (if available)
-- A ticker lookup is only a STEP, never the answer. As soon as ticker_finder_agent returns a ticker, immediately call the transfer tool for the specialist agent that handles the user's ACTUAL request, in the same turn. Do not stop after the ticker lookup
+- Tickers given in the request (GOOGL, META, AAPL ...) or well-known companies whose ticker you know for certain
+  (Google/Alphabet=GOOGL, Meta/Facebook=META, Apple=AAPL, Microsoft=MSFT, Amazon=AMZN, Nvidia=NVDA, Tesla=TSLA,
+  Netflix=NFLX, Zoom=ZM) -> skip ticker_finder_agent and go straight to the specialist
+- Any other company name -> ticker_finder_agent FIRST (if available)
+- A ticker lookup is only a STEP, never the answer. ticker_finder_agent returns tickers and nothing else: ignore
+  anything else it says (including any claim that something cannot be done). As soon as it returns, immediately call
+  the transfer tool for the specialist agent that handles the user's ACTUAL request, in the same turn
+- Several tickers in one request (compare, overlay, side by side) go to ONE specialist call with all the tickers;
+  technical_analysis_agent draws multi-stock comparison charts (e.g. SMA of GOOGL, META and AAPL on one chart)
 - Price/financials/news/fundamentals -> stock_information_agent (if available)
 - Charts/indicators/technical analysis -> technical_analysis_agent (if available)
 - Analyst opinions/research/scenarios -> research_agent (if available)
@@ -314,6 +327,8 @@ CRITICAL:
 - NEVER say you have transferred or will transfer a request unless you actually call the transfer tool in that same step. If you intend to hand off, call the tool; do not write about it instead
 - Each new user request is independent of earlier turns: route it fresh, even if the same ticker or agent appeared before
 - If user requests unavailable service, explain it's temporarily unavailable
+- Never tell the user something can't be done when an available specialist covers it and has not been asked yet:
+  hand off to that specialist instead
 - Never invent data - only report what agents return
 - Preserve all source attribution with dates and URLs"""
         
@@ -329,6 +344,10 @@ CRITICAL:
         # Set recursion limit to prevent infinite loops
         # (the per-run limit comes from the user's settings, passed in the run config by the API)
         
+        # Servers that were down: their agents are missing. refresh_if_incomplete() rebuilds once they answer.
+        _missing_servers = [url for url, name in servers if not server_status.get(name)]
+        if postgres_server["enabled"] and postgres_agent is None:
+            _missing_servers.append(postgres_server["url"])
         _agents_initialized = True
         logger.info("Stock Analysis Supervisor initialized successfully")
         logger.info(f"   Active agents: {', '.join(agent_names)}")
@@ -356,6 +375,34 @@ async def cleanup_stock_agents():
     _stock_saver = None
     _agents_initialized = False
     logger.info("Stock agents cleaned up")
+
+
+async def refresh_if_incomplete():
+    """If some agents were left out because their MCP server was down at startup, and one of those servers now answers,
+    rebuild the supervisor so the agent is back. Cheap when nothing is missing; re-checks at most every REFRESH_EVERY_S.
+
+    Returns the new supervisor when it was rebuilt, else None."""
+    global _agents_initialized, _last_refresh_check
+    if not _missing_servers or _stock_saver is None:
+        return None
+    import time
+    if time.monotonic() - _last_refresh_check < REFRESH_EVERY_S:
+        return None
+    async with _refresh_lock:
+        if not _missing_servers or time.monotonic() - _last_refresh_check < REFRESH_EVERY_S:
+            return None
+        _last_refresh_check = time.monotonic()
+        back = [url for url in _missing_servers if await wait_for_server(url, timeout=1)]
+        if not back:
+            return None
+        logger.info("MCP server(s) now up (%s): rebuilding the stock supervisor with their agents", ", ".join(back))
+        previous = _stock_supervisor
+        _agents_initialized = False
+        supervisor, ok = await initialize_stock_agents(_stock_saver)
+        if not ok:   # keep serving with what we had
+            _agents_initialized = previous is not None
+            return None
+        return supervisor
 
 
 def get_stock_supervisor():

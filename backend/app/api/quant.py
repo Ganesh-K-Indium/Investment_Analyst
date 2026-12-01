@@ -85,6 +85,22 @@ def set_agents_status(status: bool):
     agents_initialized = status
 
 
+_SPECIALISTS = {
+    "stock_information_agent", "technical_analysis_agent", "research_agent", "options_intelligence_agent",
+    "postgres_agent", "documents_agent", "custom_tools_agent", "data_sources_agent",
+}
+
+
+def _stopped_at_ticker_lookup(turn_messages, query: str) -> bool:
+    """True when this turn went to ticker_finder_agent but never on to a specialist, and the user wanted more than a
+    ticker (a pure "what's the ticker of X" question is answered by the lookup itself)."""
+    names = {getattr(m, "name", None) for m in turn_messages if getattr(m, "type", None) == "ai"}
+    if "ticker_finder_agent" not in names or names & _SPECIALISTS:
+        return False
+    q = query.lower()
+    return not any(w in q for w in ("ticker", "symbol")) or len(q.split()) > 12
+
+
 @router.post("/query", response_model=StockQueryResponse)
 async def query_stock_agent(
     payload: StockQueryRequest,
@@ -115,6 +131,13 @@ async def query_core(
 ) -> StockQueryResponse:
     """Core /quant/query logic, shared by the HTTP route and the background job runner."""
     verify_user_id_matches(payload.user_id, current_user)
+
+    # An agent left out because its MCP server was down at startup comes back as soon as that server answers.
+    from app.services import stock_agent as _stock_agent_service
+    refreshed = await _stock_agent_service.refresh_if_incomplete()
+    if refreshed is not None:
+        set_stock_supervisor(refreshed)
+        set_agents_status(True)
 
     if not agents_initialized or stock_supervisor is None:
         raise HTTPException(
@@ -206,10 +229,19 @@ async def query_core(
             run_inputs = {"messages": [HumanMessage(content=final_query)]}
             run_config = {"configurable": {"thread_id": f"quant:{session_id}", "user_id": str(current_user.id)},
                           "recursion_limit": settings["quant"]["recursion_limit"]}
-            if emit is None:
-                response = await stock_supervisor.ainvoke(run_inputs, config=run_config)
-            else:
-                response = await stream_graph(stock_supervisor, run_inputs, run_config, emit)
+            async def _run(inputs):
+                if emit is None:
+                    return await stock_supervisor.ainvoke(inputs, config=run_config)
+                return await stream_graph(stock_supervisor, inputs, run_config, emit)
+
+            response = await _run(run_inputs)
+            # Safety net: the run ended at the ticker lookup although the user asked for more (a chart, prices,
+            # analysis). Send it on to the specialist once instead of returning a bare ticker or a "can't do that".
+            if _stopped_at_ticker_lookup(response["messages"][messages_before:], payload.query):
+                logger.warning("Quant run stopped after the ticker lookup; handing the request to a specialist (session=%s)", session_id)
+                response = await _run({"messages": [HumanMessage(content=(
+                    "[SYSTEM: The tickers are resolved above. Do not answer from the ticker lookup. Hand the original request "
+                    "to the specialist agent that handles it now, with all the tickers.]"))]})
         try:
             usage = await usage_ledger.persist(db, current_user.id, tracker)
         except Exception:
