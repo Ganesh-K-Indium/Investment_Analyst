@@ -146,6 +146,8 @@
     position: relative;
     display: flex;
     flex-direction: column;
+    /* Never let the list squash a card: with overflow hidden its min-height is 0, so an expanded card made the others collapse */
+    flex-shrink: 0;
     gap: 6px;
     padding: 10px var(--space-3) 10px 14px;
     border: 1px solid var(--color-border-light);
@@ -304,22 +306,41 @@
     background: var(--color-bg-secondary);
 }
 .side-card__preview {
+    position: relative;
+    min-width: 0;
     font-size: 12.5px;
     line-height: 1.5;
     color: var(--color-text-secondary);
     white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
+    overflow-wrap: anywhere;
+    /* Collapsed: a fixed-height window with a fade. line-clamp garbles block content (tables, lists, images). */
+    max-height: 4.6em;
     overflow: hidden;
 }
-.side-card__preview > * { margin: 0 0 4px; font-size: inherit; line-height: inherit; }
-.side-card__preview h1, .side-card__preview h2, .side-card__preview h3 { font-size: 12.5px; font-weight: 600; color: var(--color-text-primary); }
+.side-card__preview:not(.side-card__preview--open)::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1.6em;
+    background: linear-gradient(to bottom, transparent, var(--color-bg-primary));
+    pointer-events: none;
+}
+.side-card__preview > * { margin: 0 0 4px; font-size: inherit; line-height: inherit; max-width: 100%; }
+.side-card__preview h1, .side-card__preview h2, .side-card__preview h3, .side-card__preview h4 { font-size: 12.5px; font-weight: 600; color: var(--color-text-primary); }
 .side-card__preview ul, .side-card__preview ol { padding-left: 18px; }
-.side-card__preview img { max-width: 100%; border-radius: var(--radius-sm); }
-.side-card__preview--open {
+.side-card__preview img { display: block; max-width: 100%; height: auto; max-height: 160px; object-fit: contain; border-radius: var(--radius-sm); }
+.side-card__preview pre { white-space: pre-wrap; overflow-x: auto; }
+.side-card__preview table {
     display: block;
-    -webkit-line-clamp: unset;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 11px;
+}
+.side-card__preview th, .side-card__preview td { padding: 2px 6px; border: 1px solid var(--color-border-light); white-space: nowrap; }
+.side-card__preview--open {
     max-height: 320px;
     overflow-y: auto;
     padding-right: 4px;
