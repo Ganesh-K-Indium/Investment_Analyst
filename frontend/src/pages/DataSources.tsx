@@ -14,6 +14,8 @@ import { integrationApi } from '../services/integrationApi';
 import { dataSourcesApi, type DataProvider } from '../services/dataSourcesApi';
 import { FileSourcesSection } from '../features/dataSources/FileSourcesSection';
 import { SecIngestSection } from '../components/project/secondary-research/SecIngestSection';
+import { MacroConnector } from '../features/dataSources/MacroConnector';
+import { NyseSamplesSection } from '../features/dataSources/NyseSamplesSection';   // optional demo; remove with that file
 import { AnalystNotesSection } from '../features/notes/AnalystNotesSection';
 import './DataSources.css';
 
@@ -27,6 +29,8 @@ export const DataSources: React.FC = () => {
     const [kind, setKind] = useState<'market' | 'database'>('market');
     const [chooserOpen, setChooserOpen] = useState(false);
     const [addFileSignal, setAddFileSignal] = useState(0);
+    const [nyseSignal, setNyseSignal] = useState(0);
+    const [nyseOn, setNyseOn] = useState(false);
     const [editingSource, setEditingSource] = useState<DataSource | null>(null);
     const [toastMessage, setToastMessage] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(false);
@@ -77,8 +81,9 @@ export const DataSources: React.FC = () => {
         loadAllDataSources();
     }, [loadAllDataSources]);
 
-    const choose = (what: 'files' | 'market' | 'database') => {
+    const choose = (what: 'files' | 'market' | 'database' | 'nyse') => {
         setChooserOpen(false);
+        if (what === 'nyse') { setNyseSignal(n => n + 1); return; }
         if (what === 'files') { setAddFileSignal(n => n + 1); return; }
         setKind(what);
         setEditingSource(null);
@@ -240,6 +245,8 @@ export const DataSources: React.FC = () => {
                     {isLoading ? <p className="ds-empty">Loading…</p> : renderTable(databases, 'No databases connected.')}
                 </section>
 
+                <MacroConnector />
+
                 {/* Content you add yourself: handwritten or typed notes, and SEC filings */}
                 <AnalystNotesSection mode="add" onShowToast={showToast} onViewNotes={() => navigate('/notes')} onViewDocuments={() => navigate('/documents/mine')} />
 
@@ -249,6 +256,8 @@ export const DataSources: React.FC = () => {
                         onShowToast={showToast}
                     />
                 )}
+
+                <NyseSamplesSection onShowToast={showToast} addSignal={nyseSignal} onAvailable={setNyseOn} />
         </PageLayout>
 
             <Modal isOpen={chooserOpen} onClose={() => setChooserOpen(false)} title="What do you want to connect?">
@@ -261,6 +270,12 @@ export const DataSources: React.FC = () => {
                         <strong>Market data</strong>
                         <span>Alpha Vantage, Polygon.io, Finnhub, Twelve Data, Financial Modeling Prep, your own API</span>
                     </button>
+                    {nyseOn && (
+                        <button type="button" className="ds-chooser__option" onClick={() => choose('nyse')}>
+                            <strong>NYSE sample files (demo)</strong>
+                            <span>Download NYSE's public sample closing-price files and keep them as CSV</span>
+                        </button>
+                    )}
                     <button type="button" className="ds-chooser__option" onClick={() => choose('database')}>
                         <strong>A database</strong>
                         <span>PostgreSQL</span>

@@ -35,7 +35,9 @@ from app.api.data_sources import router as data_sources_router  # noqa: E402
 from app.api.documents import router as documents_router  # noqa: E402
 from app.api.edgar import router as edgar_router  # noqa: E402
 from app.api.form4 import router as form4_router  # noqa: E402
+from app.api.form4_data import router as form4_data_router  # noqa: E402
 from app.api.integrations import router as integrations_router  # noqa: E402
+from app.api.macro_data import router as macro_data_router  # noqa: E402
 from app.api.mcp_servers import router as mcp_servers_router  # noqa: E402
 from app.api.notes import router as notes_router  # noqa: E402
 from app.api.portfolios import router as portfolio_router  # noqa: E402
@@ -57,6 +59,7 @@ ROUTERS = [
     auth_router, reports_router, portfolio_router, rag_router_module.router, integrations_router, quant_router_module.router,
     chats_router, form4_router, edgar_router, analysis_tasks_router, settings_router, user_documents_router, providers_router,
     mcp_servers_router, data_sources_router, reading_engines_router, documents_router, notes_router, analysis_dashboard_router,
+    macro_data_router, form4_data_router,
 ]
 
 MACRO_SYNC_SECONDS = 24 * 3600
@@ -158,6 +161,10 @@ def create_app() -> FastAPI:
     application.add_middleware(UsageMeterMiddleware)    # every signed-in request stores the model/embedding tokens it used
     for router in ROUTERS:
         application.include_router(router)
+    from app.services import nyse_samples      # optional showcase: remove these 4 lines, app/api/nyse_samples.py and services/nyse_samples.py
+    if nyse_samples.enabled():
+        from app.api.nyse_samples import router as nyse_samples_router
+        application.include_router(nyse_samples_router)
     application.add_api_route("/", root, methods=["GET"], tags=["Meta"])
     application.add_api_route("/health", health_check, methods=["GET"], tags=["Meta"])
     return application

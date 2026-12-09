@@ -5,6 +5,7 @@ import { Home } from './pages/Home';
 import { DataSources } from './pages/DataSources';
 import { Repository } from './pages/Repository';
 import { DocumentsPage } from './features/documents/DocumentsPage';
+import { MarketDataPage } from './features/marketData/MarketDataPage';
 const InspectorPage = lazy(() => import('./features/documents/InspectorPage'));
 import { NotesPage } from './features/notes/NotesPage';
 import { MyDocumentsPage } from './features/userDocs/MyDocumentsPage';
@@ -45,6 +46,7 @@ function AppRoutes() {
             <Route path="/repository"    element={<ProtectedRoute><Repository /></ProtectedRoute>} />
             <Route path="/documents"         element={<ProtectedRoute><DocumentsPage /></ProtectedRoute>} />
             <Route path="/documents/:docId"  element={<ProtectedRoute><Suspense fallback={null}><InspectorPage /></Suspense></ProtectedRoute>} />
+            <Route path="/documents/data"      element={<ProtectedRoute><MarketDataPage /></ProtectedRoute>} />
             <Route path="/documents/mine"      element={<ProtectedRoute><MyDocumentsPage /></ProtectedRoute>} />
             <Route path="/documents/mine/:id"  element={<ProtectedRoute><UserDocPage /></ProtectedRoute>} />
             <Route path="/my-documents"        element={<Navigate to="/documents/mine" replace />} />
