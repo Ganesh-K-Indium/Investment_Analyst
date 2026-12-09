@@ -256,16 +256,17 @@ async def generate_consolidated_summary(
 @router.get("/user/{user_id}/summaries", response_model=SummariesByAgentResponse)
 async def get_user_summaries(
     user_id: str,
+    portfolio_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Get all cached summaries for a user grouped by agent type (rag and quant).
+    Get cached summaries for a user grouped by agent type (rag and quant); `portfolio_id` limits them to one portfolio.
     Returns only sessions with summaries that are active.
     """
     verify_user_id_matches(user_id, current_user)
     try:
-        summaries = await ChatService.get_user_summaries_by_agent(db, user_id)
+        summaries = await ChatService.get_user_summaries_by_agent(db, user_id, portfolio_id)
         return SummariesByAgentResponse(**summaries)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -301,17 +302,26 @@ async def delete_session_summary(
 @router.delete("/user/{user_id}/summaries", status_code=status.HTTP_200_OK)
 async def clear_all_user_summaries(
     user_id: str,
+    portfolio_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
-    """Clear all summaries for a user — nullifies ChatSession summaries and deletes consolidated rows."""
+    """Clear summaries for a user — nullifies ChatSession summaries and deletes consolidated rows. `portfolio_id` limits it to one portfolio."""
     verify_user_id_matches(user_id, current_user)
+    scope = [ChatSession.portfolio_id == portfolio_id] if portfolio_id is not None else []
     await db.execute(
         update(ChatSession)
-        .where(ChatSession.user_id == user_id, ChatSession.summary.isnot(None))
+        .where(ChatSession.user_id == user_id, ChatSession.summary.isnot(None), *scope)
         .values(summary=None, summary_updated_at=None)
     )
-    await db.execute(sa_delete(ConsolidatedSummary).where(ConsolidatedSummary.user_id == user_id))
+    if portfolio_id is None:
+        await db.execute(sa_delete(ConsolidatedSummary).where(ConsolidatedSummary.user_id == user_id))
+    else:                                                    # only the consolidated summaries this portfolio's panel shows
+        mine = set((await db.execute(select(ChatSession.session_id).where(ChatSession.user_id == user_id, *scope))).scalars().all())
+        rows = (await db.execute(select(ConsolidatedSummary).where(ConsolidatedSummary.user_id == user_id))).scalars().all()
+        for row in rows:
+            if mine.intersection(row.session_ids or []):
+                await db.delete(row)
     await db.commit()
     return {"message": "All summaries cleared"}
 

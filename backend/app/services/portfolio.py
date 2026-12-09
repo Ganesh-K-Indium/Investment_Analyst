@@ -4,7 +4,7 @@ Service layer for portfolio management
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from app.database.models import Portfolio, Session as SessionModel, AnalysisTask
+from app.database.models import ChatSession, ConsolidatedSummary, Portfolio, Session as SessionModel, AnalysisTask
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime
 import uuid
@@ -107,6 +107,15 @@ class PortfolioService:
         portfolio = result.scalar_one_or_none()
         if not portfolio:
             return False
+
+        # Consolidated summaries are not tied to a portfolio by a foreign key, so the cascade misses them. Remove the ones built only from
+        # this portfolio's chats (one that also draws on another portfolio's chats is kept).
+        gone = set((await db.execute(select(ChatSession.session_id).where(ChatSession.portfolio_id == portfolio_id))).scalars().all())
+        if gone:
+            rows = (await db.execute(select(ConsolidatedSummary).where(ConsolidatedSummary.user_id == str(portfolio.user_id)))).scalars().all()
+            for row in rows:
+                if row.session_ids and set(row.session_ids) <= gone:
+                    await db.delete(row)
 
         await db.delete(portfolio)
         await db.commit()

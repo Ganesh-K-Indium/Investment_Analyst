@@ -31,7 +31,8 @@ class ChatService:
     @staticmethod
     async def get_user_summaries_by_agent(
         db: AsyncSession,
-        user_id: str
+        user_id: str,
+        portfolio_id: Optional[int] = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
         """
         Get all cached summaries for a user grouped by agent type.
@@ -39,17 +40,20 @@ class ChatService:
         Args:
             db: Database session
             user_id: User identifier
+            portfolio_id: only that portfolio's summaries (a portfolio's page must not show another's); omitted = all of the user's
 
         Returns:
             Dictionary with 'rag' and 'quant' keys, each containing list of summaries
         """
+        scope = [ChatSession.portfolio_id == portfolio_id] if portfolio_id is not None else []
         rag_result = await db.execute(
             select(ChatSession)
             .where(
                 ChatSession.user_id == user_id,
                 ChatSession.agent_type == AgentType.RAG,
                 ChatSession.is_active == True,
-                ChatSession.summary.isnot(None)
+                ChatSession.summary.isnot(None),
+                *scope,
             )
             .options(selectinload(ChatSession.messages))
             .order_by(ChatSession.last_message_at.desc())
@@ -62,7 +66,8 @@ class ChatService:
                 ChatSession.user_id == user_id,
                 ChatSession.agent_type == AgentType.QUANT,
                 ChatSession.is_active == True,
-                ChatSession.summary.isnot(None)
+                ChatSession.summary.isnot(None),
+                *scope,
             )
             .options(selectinload(ChatSession.messages))
             .order_by(ChatSession.last_message_at.desc())
@@ -100,7 +105,10 @@ class ChatService:
             .where(ConsolidatedSummary.user_id == user_id)
             .order_by(ConsolidatedSummary.created_at.desc())
         )
-        consolidated_rows = consolidated_result.scalars().all()
+        # A consolidated summary has no portfolio of its own: it belongs to the portfolio(s) of the chats it was built from. Show it only
+        # while at least one of those chats still exists (in the requested portfolio), so ones from deleted portfolios stay out.
+        live_ids = set((await db.execute(select(ChatSession.session_id).where(ChatSession.user_id == user_id, *scope))).scalars().all())
+        consolidated_rows = [r for r in consolidated_result.scalars().all() if live_ids.intersection(r.session_ids or [])]
 
         for row in consolidated_rows:
             item = {
