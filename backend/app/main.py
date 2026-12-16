@@ -167,7 +167,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     # Explicit origins (required for allow_credentials: the refresh token is a credentialed cookie). The regex adds localhost
-    # on any port for development; set CORS_ALLOWED_ORIGIN_REGEX empty in production.
+    # on any port for development; it is off in production.
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,

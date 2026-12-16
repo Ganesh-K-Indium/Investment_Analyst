@@ -120,7 +120,9 @@ class Settings(BaseSettings):
 
     # ── HTTP / CORS ──────────────────────────────────────────────────────────
     cors_allowed_origins: str = Field("http://localhost:5173,http://127.0.0.1:5173", description="Comma-separated web UI origins allowed to call the API.")
-    cors_allowed_origin_regex: str = Field(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", description="Extra origins as a regex (default: localhost on any port, for development). Set empty in production.")
+    # Empty values are ignored (env_ignore_empty), so "empty" cannot be told apart from "unset" here: unset means localhost on any
+    # port outside production and nothing in production (see cors_origin_regex), so production needs no special setting.
+    cors_allowed_origin_regex: str = Field("", description="Extra origins as a regex. Unset: localhost on any port in development, none in production.")
 
     # ── Security ─────────────────────────────────────────────────────────────
     jwt_secret_key: str = Field("", description="Signs login tokens. Required in production; in development a random key is created once in data/.jwt_secret and reused.")
@@ -268,7 +270,9 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_regex(self) -> Optional[str]:
-        return self.cors_allowed_origin_regex or None
+        if self.cors_allowed_origin_regex:
+            return self.cors_allowed_origin_regex
+        return None if self.is_production else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
 
     def secret(self, name: str) -> str:
         """A key by its environment-variable name (e.g. "ANTHROPIC_API_KEY"): the declared field if there is one, else the
@@ -291,7 +295,7 @@ class Settings(BaseSettings):
                 if not getattr(self, name):
                     problems.append(f"{name.upper()} must be set when APP_ENV=production.")
             if self.cors_allowed_origin_regex:
-                problems.append("CORS_ALLOWED_ORIGIN_REGEX allows any localhost origin; set it empty in production and list origins in CORS_ALLOWED_ORIGINS.")
+                problems.append("CORS_ALLOWED_ORIGIN_REGEX allows any localhost origin; leave it unset in production and list origins in CORS_ALLOWED_ORIGINS.")
         return problems
 
 
