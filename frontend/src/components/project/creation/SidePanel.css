@@ -580,7 +580,19 @@
     border-radius: var(--radius-md);
     background: var(--color-bg-primary);
 }
-.reader__doc { font-size: 14.5px; line-height: 1.7; white-space: normal; max-width: 68ch; }
+.reader__doc { font-size: 14.5px; line-height: 1.7; white-space: normal; }
+/* The shared .creation__editor-content--html class is pre-wrap (for the live editor), which turns the newlines between the clip's tags into
+   blank lines. Same-specificity rules lose to it by stylesheet order, so the doubled class is what keeps a read-only clip tight. */
+.reader__doc.creation__editor-content--html { white-space: normal; }
+.reader__doc > :not(table) { max-width: 68ch; }            /* prose keeps a readable line length; tables may use the full width */
+/* Tables (e.g. a clipped answer with many columns): keep each row on one line and scroll sideways rather than squeezing the cells.
+   The doubled class beats the shared .creation__editor-content--html table rules regardless of stylesheet order. */
+.reader__doc.creation__editor-content--html table {
+    display: block; width: max-content; max-width: 100%; overflow-x: auto;
+    margin: var(--space-3) 0; font-size: 12.5px; line-height: 1.5; border-collapse: collapse;
+}
+.reader__doc.creation__editor-content--html th,
+.reader__doc.creation__editor-content--html td { padding: var(--space-2) var(--space-3); white-space: nowrap; text-align: left; }
 .reader__doc > :first-child { margin-top: 0; }
 .reader__doc img { max-width: 100%; height: auto; border-radius: var(--radius-sm); }
 .reader__image { display: block; max-width: 100%; margin: 0 auto var(--space-4); border-radius: var(--radius-sm); }

@@ -280,6 +280,9 @@ async def initialize_stock_agents(checkpointer: Optional[BaseCheckpointSaver] = 
         if data_sources_agent:
             agent_names.append("data_sources_agent")
 
+        from app.services import nyse_samples      # optional showcase: remove with nyse_samples.py (and the {nyse_route} line below)
+        nyse_route = ("- The user asks for NYSE historical SAMPLE / closing-price files -> data_sources_agent (needs no connected source)\n"
+                      if nyse_samples.enabled() else "")
         supervisor_prompt = f"""You are a stock analysis supervisor managing {len(available_agents)} agents:
 
 AVAILABLE AGENTS:
@@ -301,7 +304,7 @@ CAPABILITIES:
 
 ROUTING RULES:
 - The user names one of their connected data providers ("use my Alpha Vantage / Polygon / ... key", "from my data source"), or asks for data from a provider the built-in agents do not cover -> data_sources_agent (if available); it says plainly when none is connected
-- The user's own connected tools / servers / "my tool X" / their internal systems -> custom_tools_agent (if available); it says plainly when the user has connected none
+{nyse_route}- The user's own connected tools / servers / "my tool X" / their internal systems -> custom_tools_agent (if available); it says plainly when the user has connected none
 - Tickers given in the request (GOOGL, META, AAPL ...) or well-known companies whose ticker you know for certain
   (Google/Alphabet=GOOGL, Meta/Facebook=META, Apple=AAPL, Microsoft=MSFT, Amazon=AMZN, Nvidia=NVDA, Tesla=TSLA,
   Netflix=NFLX, Zoom=ZM) -> skip ticker_finder_agent and go straight to the specialist

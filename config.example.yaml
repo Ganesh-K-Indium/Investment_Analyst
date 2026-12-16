@@ -14,7 +14,7 @@
 
 # ── HTTP / CORS ─────────────────────────────────────────────────────────────────────────────────────────
 # cors_allowed_origins: "http://localhost:5173,http://127.0.0.1:5173"  # Comma-separated web UI origins allowed to call the API.
-# cors_allowed_origin_regex: "^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?$"  # Extra origins as a regex (default: localhost on any port, for development). Set empty in production.
+# cors_allowed_origin_regex: ""  # Extra origins as a regex. Unset: localhost on any port in development, none in production.
 
 # ── Security ────────────────────────────────────────────────────────────────────────────────────────────
 # jwt_secret_key: ""  # Signs login tokens. Required in production; in development a random key is created once in data/.jwt_secret and reused.
@@ -80,17 +80,17 @@
 # cloudinary_cloud_name: ""  # Cloudinary chart hosting (optional; charts still work without it).
 # cloudinary_api_key: ""
 # cloudinary_api_secret: ""
-# public_api_url: "http://localhost:8000"  # This API's address as browsers and email readers reach it (report images uploaded without Cloudinary).
+# public_api_url: "http://localhost:8000"  # This API's address as browsers and email readers reach it. Used for images analysts upload into reports when Cloudinary is not set.
 
 # ── Outgoing email (sending reports) ────────────────────────────────────────────────────────────────────
 # smtp_host: ""  # SMTP server for emailing reports. Empty turns report email off.
 # smtp_port: 587  # 587 for STARTTLS, 465 for implicit TLS.
 # smtp_username: ""
 # smtp_password: ""
-# smtp_from: ""  # e.g. "Research <research@yourfirm.com>". Defaults to smtp_username.
-# smtp_security: "starttls"  # starttls | ssl | none
-# report_email_max_recipients: 20
-# report_email_allowed_domains: ""  # e.g. "yourfirm.com,partner.com". Empty allows any domain.
+# smtp_from: ""  # From address, e.g. "Research <research@yourfirm.com>". Defaults to smtp_username.
+# smtp_security: "starttls"  # starttls (port 587), ssl (port 465) or none (local relay only).
+# report_email_max_recipients: 20  # Most recipients (to + cc) one report email may have.
+# report_email_allowed_domains: ""  # Comma-separated recipient domains reports may be sent to (e.g. yourfirm.com). Empty allows any domain.
 
 # ── Quant MCP servers ───────────────────────────────────────────────────────────────────────────────────
 # mcp_host: "127.0.0.1"  # Host of the built-in MCP servers. Per server: MCP_<NAME>_URL / _ENABLED / _BIND.

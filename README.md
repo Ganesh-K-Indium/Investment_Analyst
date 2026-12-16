@@ -320,7 +320,21 @@ python -m app.core.config        # every setting, its value (secrets masked), wh
 
 ## Running in production
 
-1. **Secrets and safety.** Set `APP_ENV=production`, the four secrets above, `CORS_ALLOWED_ORIGINS` to the UI's address and `CORS_ALLOWED_ORIGIN_REGEX=` (empty). The API and workers refuse to start until these are in place. On a shared server also set `LLM_ALLOW_PRIVATE_URLS=0` and keep `MCP_ALLOW_PRIVATE_URLS=0`.
+**On a fresh Linux VM (Docker and the compose plugin installed), this is the whole procedure:**
+
+```bash
+git clone https://github.com/Ganesh-K-Indium/Investment_Analyst.git && cd Investment_Analyst
+./scripts/vm_setup.sh http://VM_ADDRESS        # writes .env (production, new secrets, CORS, UI address); the address browsers use
+nano .env                                       # add OPENAI_API_KEY (required), FRED_API_KEY, SEC_USER_AGENT, GOOGLE_API_KEY, TAVILY_API_KEY...
+./scripts/vm_setup.sh http://VM_ADDRESS        # builds and starts everything (UI :3000, API :8000)
+docker compose exec api python -m app.make_admin you@firm.com    # after creating your account in the UI
+```
+
+Back up `.env` (losing `APP_SECRET_KEY` or `INTEGRATION_SECRET_KEY` makes saved keys unreadable). Postgres, Redis and Qdrant listen on the VM's loopback only; open just ports 3000 and 8000 (or put a TLS reverse proxy in front). Update with `git pull && docker compose --profile ui up -d --build`: always the whole stack, because the workers share the API container's network.
+
+The details behind each step:
+
+1. **Secrets and safety.** Set `APP_ENV=production`, the four secrets above, `CORS_ALLOWED_ORIGINS` to the UI's address (production ignores the localhost-only development regex). The API and workers refuse to start until these are in place. On a shared server also set `LLM_ALLOW_PRIVATE_URLS=0` and keep `MCP_ALLOW_PRIVATE_URLS=0`.
 2. **Start.** `docker compose --profile ui up -d --build`. Build the UI with `VITE_API_BASE_URL` set to the address browsers use for the API. Every service restarts automatically after a reboot.
 3. **Scale.** One API process and more interactive workers: `docker compose up -d --scale worker-interactive=2`. Defaults suit about 50 active users on **8 vCPU / 32 GB**; 4 vCPU / 16 GB is enough for around 10. Above that, your model provider's rate limits are usually the ceiling.
 4. **Data.** Back up Postgres (`pg_dump`) and the `data/` folder (filings, uploads, keys). Qdrant can be rebuilt by re-ingesting, or snapshotted.

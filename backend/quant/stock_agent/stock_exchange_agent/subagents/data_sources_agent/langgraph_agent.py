@@ -12,6 +12,7 @@ from langchain_core.tools import tool
 
 from app.services import data_sources as svc, user_mcp
 from app.services.quant_runtime import RoleChatModel, harden_tools
+from quant.stock_agent.stock_exchange_agent.subagents.data_sources_agent.nyse_tool import NYSE_PROMPT, NYSE_TOOLS   # optional NYSE showcase
 
 logger = logging.getLogger("quant.stock_agent.stock_exchange_agent.subagents.data_sources_agent")
 
@@ -77,5 +78,5 @@ RULES:
 - Say which source and operation each figure came from, with its date. Keep the provider's units and currency.
 - If a call fails (rate limit, plan does not include it), say so plainly; do not retry in a loop and never invent values.
 - If the user has connected nothing, say so and point to Data Sources > Add data source."""
-    return create_agent(model=RoleChatModel(role="quant_agent"), tools=harden_tools([list_data_sources, query_data_source], "data_sources_agent"),
-                        name="data_sources_agent", system_prompt=system_prompt, checkpointer=checkpointer)
+    return create_agent(model=RoleChatModel(role="quant_agent"), tools=harden_tools([list_data_sources, query_data_source, *NYSE_TOOLS], "data_sources_agent"),
+                        name="data_sources_agent", system_prompt=system_prompt + NYSE_PROMPT, checkpointer=checkpointer)

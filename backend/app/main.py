@@ -10,7 +10,10 @@ Process layout (see README "Architecture"):
 Configuration comes from app/core/config.py (environment, .env, config.yaml); product settings from the Settings screens.
 """
 import asyncio
+import datetime as dt
+import json
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from app.core.config import APP_VERSION, get_settings, validate_on_startup
@@ -35,7 +38,9 @@ from app.api.data_sources import router as data_sources_router  # noqa: E402
 from app.api.documents import router as documents_router  # noqa: E402
 from app.api.edgar import router as edgar_router  # noqa: E402
 from app.api.form4 import router as form4_router  # noqa: E402
+from app.api.form4_data import router as form4_data_router  # noqa: E402
 from app.api.integrations import router as integrations_router  # noqa: E402
+from app.api.macro_data import router as macro_data_router  # noqa: E402
 from app.api.mcp_servers import router as mcp_servers_router  # noqa: E402
 from app.api.notes import router as notes_router  # noqa: E402
 from app.api.portfolios import router as portfolio_router  # noqa: E402
@@ -57,9 +62,12 @@ ROUTERS = [
     auth_router, reports_router, portfolio_router, rag_router_module.router, integrations_router, quant_router_module.router,
     chats_router, form4_router, edgar_router, analysis_tasks_router, settings_router, user_documents_router, providers_router,
     mcp_servers_router, data_sources_router, reading_engines_router, documents_router, notes_router, analysis_dashboard_router,
+    macro_data_router, form4_data_router,
 ]
 
-MACRO_SYNC_SECONDS = 24 * 3600
+MACRO_SYNC_SECONDS = 24 * 3600      # refresh when the data is older than this
+MACRO_CHECK_SECONDS = 3600          # how often the age is checked
+MACRO_RETRY_SECONDS = 6 * 3600      # after an attempt that did not refresh (bad key, FRED down), wait this long before trying again
 
 
 class _State:
@@ -71,14 +79,32 @@ class _State:
 state = _State()
 
 
+def _macro_age_seconds() -> float | None:
+    """Seconds since the macro data was last refreshed, or None when it never was (or the record cannot be read)."""
+    try:
+        last = dt.datetime.fromisoformat(json.loads((MACRO_DIR / "metadata.json").read_text(encoding="utf-8"))["last_sync"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=dt.timezone.utc)
+    return (dt.datetime.now(dt.timezone.utc) - last).total_seconds()
+
+
 async def _macro_sync_loop():
+    """Keep the macro data fresh. Driven by the data's age, not by how long the API has been up: a timer that restarts with the API never
+    fires when the API is restarted more often than it is due (which is how the data went stale before)."""
+    last_attempt: float | None = None
     while True:
-        await asyncio.sleep(MACRO_SYNC_SECONDS)
-        try:
-            logger.info("Running scheduled macro data sync...")
-            await run_ingestion()
-        except Exception as e:  # noqa: BLE001 - a failed sync must not stop the loop
-            logger.error("Scheduled macro sync failed: %s", e)
+        age = _macro_age_seconds()
+        due = age is None or age >= MACRO_SYNC_SECONDS
+        if due and (last_attempt is None or time.monotonic() - last_attempt >= MACRO_RETRY_SECONDS):
+            last_attempt = time.monotonic()
+            try:
+                logger.info("Macro data is %s; refreshing...", "missing" if age is None else f"{age / 3600:.0f}h old")
+                await run_ingestion()
+            except Exception as e:  # noqa: BLE001 - a failed sync must not stop the loop
+                logger.error("Macro sync failed: %s", e)
+        await asyncio.sleep(MACRO_CHECK_SECONDS)
 
 
 async def _startup() -> None:
@@ -107,9 +133,6 @@ async def _startup() -> None:
     logger.info("Connecting to job queue (Redis/Arq)...")
     analysis_tasks_module.set_arq_pool(await get_arq_pool())
 
-    if not (MACRO_DIR / "metadata.json").exists():
-        logger.info("Macro data missing. Scheduling background ingestion (non-blocking)...")
-        state.background.append(asyncio.create_task(run_ingestion()))
     state.background.append(asyncio.create_task(_macro_sync_loop()))
     logger.info("Investment Analyst API %s ready. Docs at /docs", APP_VERSION)
 
@@ -144,7 +167,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     # Explicit origins (required for allow_credentials: the refresh token is a credentialed cookie). The regex adds localhost
-    # on any port for development; set CORS_ALLOWED_ORIGIN_REGEX empty in production.
+    # on any port for development; it is off in production.
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
@@ -158,6 +181,10 @@ def create_app() -> FastAPI:
     application.add_middleware(UsageMeterMiddleware)    # every signed-in request stores the model/embedding tokens it used
     for router in ROUTERS:
         application.include_router(router)
+    from app.services import nyse_samples      # optional showcase: remove these 4 lines, app/api/nyse_samples.py and services/nyse_samples.py
+    if nyse_samples.enabled():
+        from app.api.nyse_samples import router as nyse_samples_router
+        application.include_router(nyse_samples_router)
     application.add_api_route("/", root, methods=["GET"], tags=["Meta"])
     application.add_api_route("/health", health_check, methods=["GET"], tags=["Meta"])
     return application

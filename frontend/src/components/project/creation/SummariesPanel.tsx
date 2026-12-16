@@ -50,7 +50,7 @@ export function SummariesPanel({ userId, projectId, onInsert, showToast, onCount
         if (!userId) return;
         setLoading(true);
         try {
-            const data = await chatApi.getUserSummaries(userId);
+            const data = await chatApi.getUserSummaries(userId, parseInt(projectId));
             setSummaries(data);
             onCountChange?.(data.rag.length + data.quant.length);
         } catch (err) {
@@ -58,7 +58,7 @@ export function SummariesPanel({ userId, projectId, onInsert, showToast, onCount
         } finally {
             setLoading(false);
         }
-    }, [userId, onCountChange]);
+    }, [userId, projectId, onCountChange]);
 
     useEffect(() => { void fetchSummaries(); }, [fetchSummaries]);
 
@@ -78,7 +78,7 @@ export function SummariesPanel({ userId, projectId, onInsert, showToast, onCount
     const clearAll = async () => {
         if (!window.confirm('Delete all summaries? This can’t be undone.')) return;
         try {
-            await chatApi.clearAllUserSummaries(userId);
+            await chatApi.clearAllUserSummaries(userId, parseInt(projectId));
             setSummaries({ rag: [], quant: [] });
             onCountChange?.(0);
         } catch {

@@ -25,7 +25,7 @@ export const DIMENSIONS: Dimension[] = [
     {
         letter: 'P', label: 'Performance & Fundamentals',
         question: 'The bedrock of analysis. Is growth organic? Are earnings quality signaling red flags?',
-        sources: '10-K · 10-Q filings · earnings', sourceCount: 6,
+        sources: '10-K · filings · earnings', sourceCount: 6,
     },
     {
         letter: 'H', label: 'Horizon & Competitive Moat',

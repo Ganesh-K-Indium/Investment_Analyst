@@ -216,10 +216,11 @@ export const chatApi = {
     },
 
     /**
-     * Get all cached summaries for a user grouped by agent type (rag/quant).
+     * Get cached summaries for a user grouped by agent type (rag/quant). With a portfolio id, only that portfolio's.
      */
-    async getUserSummaries(userId: string): Promise<SummariesByAgentResponse> {
-        const response = await fetch(`${CHAT_BASE_URL}/user/${userId}/summaries`, {
+    async getUserSummaries(userId: string, portfolioId?: number): Promise<SummariesByAgentResponse> {
+        const query = portfolioId !== undefined && !Number.isNaN(portfolioId) ? `?portfolio_id=${portfolioId}` : '';
+        const response = await fetch(`${CHAT_BASE_URL}/user/${userId}/summaries${query}`, {
             headers: { ...getAuthHeader() },
         });
         if (!response.ok) {
@@ -266,10 +267,11 @@ export const chatApi = {
     },
 
     /**
-     * Clear all summaries for a user.
+     * Clear a user's summaries; with a portfolio id, only that portfolio's (what its panel lists).
      */
-    async clearAllUserSummaries(userId: string): Promise<void> {
-        const response = await fetch(`${CHAT_BASE_URL}/user/${userId}/summaries`, {
+    async clearAllUserSummaries(userId: string, portfolioId?: number): Promise<void> {
+        const query = portfolioId !== undefined && !Number.isNaN(portfolioId) ? `?portfolio_id=${portfolioId}` : '';
+        const response = await fetch(`${CHAT_BASE_URL}/user/${userId}/summaries${query}`, {
             method: 'DELETE',
             headers: { ...getAuthHeader() },
         });

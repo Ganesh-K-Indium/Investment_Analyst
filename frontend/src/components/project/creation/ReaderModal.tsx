@@ -27,7 +27,7 @@ export function ReaderModal({ isOpen, onClose, title, badge, meta, html, imageUr
         <Modal
             isOpen={isOpen}
             onClose={onClose}
-            size="lg"
+            size={html?.includes('<table') ? 'xl' : 'lg'}      // wide enough for a clipped table
             title={
                 <span className="reader__head">
                     <span className="reader__title">{title}</span>

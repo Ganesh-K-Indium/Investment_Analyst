@@ -1,0 +1,32 @@
+/* Tables for Documents > Market data. Unlike the Data Sources tables (4 fixed columns), these have any number of columns, so the
+   layout is automatic and wide tables scroll sideways inside their frame instead of squeezing their cells. */
+.md-table {
+    width: 100%;
+    overflow: auto;
+    background-color: var(--color-bg-primary);
+    border: 1px solid var(--color-border-light);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-card);
+}
+.md-table table { width: 100%; border-collapse: collapse; }
+.md-table th {
+    position: sticky; top: 0; z-index: 1;
+    text-align: left; white-space: nowrap;
+    padding: var(--space-3) var(--space-4);
+    font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold);
+    color: var(--color-text-tertiary); text-transform: uppercase; letter-spacing: 0.05em;
+    background-color: var(--color-bg-secondary); border-bottom: 1px solid var(--color-border-light);
+}
+.md-table td {
+    padding: var(--space-3) var(--space-4); white-space: nowrap; vertical-align: middle;
+    font-size: var(--font-size-sm); color: var(--color-text-primary); border-bottom: 1px solid var(--color-border-light);
+}
+.md-table tr:last-child td { border-bottom: none; }
+.md-table tbody tr:hover td { background-color: var(--color-bg-secondary); }
+.md-table .md-num { text-align: right; font-variant-numeric: tabular-nums; }
+.md-table--rows { max-height: 60vh; }
+.md-table--rows td { padding: var(--space-2) var(--space-3); }
+.md-table--rows th { padding: var(--space-2) var(--space-3); }
+.md-link { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: var(--color-primary, #2563eb); font: inherit; font-weight: var(--font-weight-semibold); }
+.md-link:hover { text-decoration: underline; }
+.md-sub { display: block; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
