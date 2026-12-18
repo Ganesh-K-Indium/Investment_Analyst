@@ -144,6 +144,7 @@ export const SecIngestSection: React.FC<SecIngestSectionProps> = ({
         }
 
         let successPaths: string[] = [];
+        const failures: string[] = [];   // the server's reason for each filing that did not ingest
         try {
             const stream = edgarApi.ingestFilingsStream(
                 ticker.trim(),
@@ -169,6 +170,9 @@ export const SecIngestSection: React.FC<SecIngestSectionProps> = ({
                     setImportProgress({ total: totalFiles, completed: completedCount, currentStatus: `Processing: ${event.data.file} (${event.data.accession}) - ${event.data.message || event.data.status}`, currentFileProgress: progress });
                 } else if (event.event === 'file_completed') {
                     completedCount++;
+                    if (!event.data.success) {
+                        failures.push(`${event.data.form} (${event.data.accession}): ${event.data.error || event.data.status || 'failed'}`);
+                    }
                     setImportProgress({ total: totalFiles, completed: completedCount, currentStatus: `Finished: ${event.data.form} (${event.data.accession})`, currentFileProgress: 0 });
                     if (event.data.success && event.data.pdf_path) {
                         successPaths.push(event.data.pdf_path);
@@ -199,6 +203,8 @@ export const SecIngestSection: React.FC<SecIngestSectionProps> = ({
             if (successPaths.length > 0) {
                 onImported(successPaths);
                 onShowToast(`✓ Successfully processed ${successPaths.length} SEC filings`);
+            } else if (failures.length > 0) {
+                setError(`Could not ingest: ${failures.join('; ')}`);
             } else if (!error) {
                 setError('No new filings to ingest. All selected filings may have been already ingested.');
             }
