@@ -50,6 +50,11 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Playwright renders SEC filings to PDF with its own Chromium (separate from the apt chromium kaleido uses). Without this step
+# every filing ingestion fails at "Executable doesn't exist". A fixed path keeps it independent of the user's home folder.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+
 # Optional OCR engines, e.g. --build-arg OCR_ENGINES="rapidocr doctr" (also paddleocr; x86-64 only). Exact versions from
 # requirements-ocr/<engine>.txt. Their models download on first use into DATA_DIR/docproc/models, on the mounted volume.
 COPY requirements-ocr/ ./requirements-ocr/
