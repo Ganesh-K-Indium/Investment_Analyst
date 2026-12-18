@@ -19,6 +19,7 @@ class Form4Parser:
             
             issuer_symbol = self._get_text(issuer, 'issuerTradingSymbol')
             issuer_name = self._get_text(issuer, 'issuerName')
+            issuer_cik = self._get_text(issuer, 'issuerCik')
             
             # Document type: "4" = original, "4/A" = amendment
             document_type = self._get_text(root, 'documentType') or '4'
@@ -62,6 +63,7 @@ class Form4Parser:
             return {
                 'issuer_symbol': issuer_symbol,
                 'issuer_name': issuer_name,
+                'issuer_cik': issuer_cik,
                 'document_type': document_type,
                 'period_of_report': period_of_report,
                 'rpt_owner_name': rpt_owner_name,

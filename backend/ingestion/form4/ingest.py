@@ -91,6 +91,14 @@ def is_common_stock(security_title: str, is_derivative: bool) -> bool:
     return False
 
 
+def _is_other_issuer(filing_issuer_cik, target_cik) -> bool:
+    """True when the filing names an issuer CIK and it is not the requested company's. A filing without a readable issuer CIK is kept."""
+    try:
+        return bool(filing_issuer_cik) and int(filing_issuer_cik) != int(target_cik)
+    except (TypeError, ValueError):
+        return False
+
+
 async def run_form4_ingestion(ticker=None, start_date=None, end_date=None, reset_database=False, progress_cb=None):
     """
     Fetches and ingests ALL Form 4 filings from SEC EDGAR since start_date.
@@ -191,7 +199,12 @@ async def run_form4_ingestion(ticker=None, start_date=None, end_date=None, reset
     forms_with_0_common_stock = 0
     transactions_saved_total = 0
     skipped_already_in_db = 0
+    skipped_other_issuer = 0
     fail_count = 0
+
+    # EDGAR lists a company's CIK under every Form 4 that names it, including filings where the company is only a *reporting owner*
+    # (e.g. Alphabet as a large holder of another company). Keep only the filings issued BY the requested company.
+    target_cik = await asyncio.to_thread(fetcher._get_cik_from_ticker, ticker)
 
     async with get_db() as db:
         for i, url in enumerate(xml_urls):
@@ -226,6 +239,11 @@ async def run_form4_ingestion(ticker=None, start_date=None, end_date=None, reset
                     fail_count += 1
                     continue
                 
+                if target_cik and _is_other_issuer(data.get('issuer_cik'), target_cik):
+                    logger.info(f"  -> Skipping: issued by {data.get('issuer_name')} ({data.get('issuer_symbol')}), not {ticker}")
+                    skipped_other_issuer += 1
+                    continue
+
                 # Save XML file locally for verification
                 filing_date = None
                 if data['transactions'] and data['transactions'][0].get('date'):
@@ -342,9 +360,10 @@ async def run_form4_ingestion(ticker=None, start_date=None, end_date=None, reset
     logger.info(f"Forms with 0 Common Stock:   {forms_with_0_common_stock}")
     logger.info(f"Transactions Saved (Total):  {transactions_saved_total}")
     logger.info(f"Skipped (Already in DB):     {skipped_already_in_db}")
+    logger.info(f"Skipped (Other issuer):      {skipped_other_issuer}")
     logger.info(f"Failed:                      {fail_count}")
     # Sanity check: all counters should add up to total_url_fetched
-    sanity = forms_with_common_stock + forms_with_0_common_stock + skipped_already_in_db + fail_count
+    sanity = forms_with_common_stock + forms_with_0_common_stock + skipped_already_in_db + skipped_other_issuer + fail_count
     if sanity != len(xml_urls):
         logger.warning(f"SANITY CHECK FAILED: {sanity} != {len(xml_urls)} (total_url_fetched)")
     else:
@@ -367,6 +386,7 @@ async def run_form4_ingestion(ticker=None, start_date=None, end_date=None, reset
         "forms_with_0_common_stock": forms_with_0_common_stock,
         "transactions_saved_total": transactions_saved_total,
         "skipped_already_in_db": skipped_already_in_db,
+        "skipped_other_issuer": skipped_other_issuer,
         "failed": fail_count,
         "date_range": {"start": str(start_date), "end": str(end_date)},
     }
