@@ -66,6 +66,17 @@ REPO_ROOT = BACKEND_ROOT.parent
 ENV_FILE = REPO_ROOT / ".env"
 load_dotenv(ENV_FILE, override=False)
 
+
+def drop_empty_url_variables() -> None:
+    """A blank `OPENAI_BASE_URL=` (the template ships them) means "not set", but the OpenAI, Anthropic and Ollama libraries read
+    an empty string as a real, invalid address ("Request URL is missing an 'http://' or 'https://' protocol") and every call
+    fails. Docker passes blank lines from .env as empty variables, so remove them here, before any library reads them."""
+    for name in [n for n, v in os.environ.items() if not v.strip() and ("BASE_URL" in n or n.endswith(("_API_BASE", "_ENDPOINT")))]:
+        del os.environ[name]
+
+
+drop_empty_url_variables()
+
 _TRUE = ("1", "true", "yes", "on")
 
 

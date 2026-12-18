@@ -128,3 +128,16 @@ def test_the_example_config_file_lists_every_setting():
     assert on_disk == config.example_yaml(), "config.example.yaml is out of date; regenerate it (see this test's docstring)"
     example = __import__("yaml").safe_load("\n".join(l[2:] for l in on_disk.splitlines() if l.startswith("# ") and ":" in l and not l.startswith("# ──")))
     assert example is None or isinstance(example, dict)
+
+
+def test_blank_base_url_variables_are_treated_as_unset(monkeypatch):
+    """The .env template ships `OPENAI_BASE_URL=`; Docker passes it as "", which the OpenAI library reads as an invalid address."""
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "  ")
+    monkeypatch.setenv("LLM_CUSTOM_BASE_URL", "https://gateway.example/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    config.drop_empty_url_variables()
+    import os
+    assert "OPENAI_BASE_URL" not in os.environ and "OLLAMA_BASE_URL" not in os.environ
+    assert os.environ["LLM_CUSTOM_BASE_URL"] == "https://gateway.example/v1"
+    assert os.environ["OPENAI_API_KEY"] == ""      # only address variables are touched
