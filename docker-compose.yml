@@ -58,7 +58,7 @@ services:
       retries: 10
 
   qdrant:
-    image: qdrant/qdrant:v1.18.0   # pinned: a surprise major upgrade must not happen on `docker compose pull`
+    image: qdrant/qdrant:v1.19.0   # pinned (same version as Qdrant Cloud, so its snapshots restore here); no surprise upgrades on `docker compose pull`
     restart: unless-stopped
     ports:
       - "127.0.0.1:6333:6333"
